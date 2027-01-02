@@ -82,6 +82,8 @@ describe('what a proposal shows before it is decided', () => {
       const p = proposal('service_propose', before)
       expect([p.decidable, cardOf(p)?.notes]).toEqual([true, ['serviceAccount', 'serviceExactly', note]])
     }
+    const again = proposal('service_propose', { readOutside: true, repeats: true })
+    expect([again.decidable, cardOf(again)?.notes]).toEqual([true, ['serviceAccount', 'serviceExactly', 'serviceAfterReading', 'serviceRepeats']])
   })
 
   test('a long one asks to be read whole before it can be approved', () => {
@@ -281,8 +283,8 @@ describe('changing the words before approving', () => {
 
   test('what was read before a call is still said with other words in it', () => {
     const args = { arguments: { to: 'a@example.com' } }
-    const p = proposal('service_propose', { ranCode: true, readOutside: true, editable: { tool: 'service_propose', args } })
-    expect(cardOf(reworded(p, { '/to': 'c@example.com' })!.proposal)?.notes).toContain('serviceAfterBoth')
+    const p = proposal('service_propose', { ranCode: true, readOutside: true, repeats: true, editable: { tool: 'service_propose', args } })
+    expect(cardOf(reworded(p, { '/to': 'c@example.com' })!.proposal)?.notes).toEqual(['serviceAccount', 'serviceExactly', 'serviceAfterBoth', 'serviceRepeats'])
   })
 
   test('a text that cannot be used says which one', () => {

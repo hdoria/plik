@@ -46,6 +46,9 @@ export interface ConnectionView {
   // a limit.
   leftOut: number;
   access: { agentId: string; level: KeptLevel }[];
+  // How many of its tools come with an interface of the service's own. Unset:
+  // an administrator didn't let them open.
+  screens?: number;
   // Where it goes, itself or to renew its sign-in, that the team's list leaves
   // out: agents can't use it.
   blocked?: string[];

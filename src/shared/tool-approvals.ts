@@ -620,8 +620,9 @@ export type ToolProposalView = {
   | { tool: 'create_routine'; name: string; prompt: string; schedule: Schedule; channelName?: undefined; channelId?: undefined }
   // call: the service's own name for the tool. arguments: exactly what it runs with, as text. ranCode: code
   // may have run on files sent there, for this answer or for another of the conversation. readOutside: a picture, a PDF,
-  // a document, a web page or a connected service may have been read, or the web searched, for either.
-  | { tool: 'service_propose'; service: string; call: string; arguments: string; ranCode?: true; readOutside?: true; channelName?: undefined; channelId?: undefined }
+  // a document, a web page or a connected service may have been read, or the web searched, for either. repeats: the
+  // service's card that asks for it asked for the same before, which was approved and made.
+  | { tool: 'service_propose'; service: string; call: string; arguments: string; ranCode?: true; readOutside?: true; repeats?: true; channelName?: undefined; channelId?: undefined }
 )
 
 // The rest were approved.
@@ -639,7 +640,7 @@ function statusAt(r: ProposalRow, now: number): ProposalStatus {
 // What it would do and, once done, the channel it made.
 function proposed(r: ProposalRow, done: boolean) {
   if (r.tool === 'service_propose') {
-    return { arguments: shownArguments(r.args.arguments), call: r.args.tool, service: r.args.service, tool: r.tool, ...(r.args.edited ? { edited: r.args.edited } : {}), ...(r.args.ranCode ? { ranCode: r.args.ranCode } : {}), ...(r.args.readOutside ? { readOutside: r.args.readOutside } : {}) }
+    return { arguments: shownArguments(r.args.arguments), call: r.args.tool, service: r.args.service, tool: r.tool, ...(r.args.edited ? { edited: r.args.edited } : {}), ...(r.args.ranCode ? { ranCode: r.args.ranCode } : {}), ...(r.args.readOutside ? { readOutside: r.args.readOutside } : {}), ...(r.args.repeats ? { repeats: r.args.repeats } : {}) }
   }
   if (r.tool === 'remember') {
     return { text: r.args.text, tool: r.tool }

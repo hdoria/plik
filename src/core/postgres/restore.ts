@@ -102,8 +102,9 @@ export async function reconcile(admin: Pool, log: RevocationLog, now: number): P
     // A subscription's sign-in is never in a copy (docs/adr/0012): its person signs in to it again. They may have
     // stopped answering everyone through it since the copy.
     await db.update(aiAccounts).set({ status: 'signed-out', limitedUntil: null, usage: null, audience: 'owner' })
-    // The same for a connector and its sign-in. Which agents use it is given again, like the other grants above.
-    await db.update(connectors).set({ status: 'review' })
+    // The same for a connector and its sign-in. Which agents use it, and whether its
+    // interfaces may open, is given again, like the other grants above.
+    await db.update(connectors).set({ screensAt: null, status: 'review' })
     await db.delete(connectorAccess)
     // A browser's sign-ins are never in a copy (docs/adr/0017), but this server may still have newer ones. Who may use
     // them is given again.

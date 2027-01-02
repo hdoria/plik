@@ -93,11 +93,13 @@ export function heldAfter(held: readonly ToolName[], { last, looked, results }: 
   return held.filter((tool) => wiki && (tool === 'create_wiki_page' || (tool === 'edit_wiki_page' && read)))
 }
 
-// A reply's proposal, pending, in the transaction that writes the agent's message (the gate of AgentReplies.answer).
-export async function insertProposal(c: PoolClient, reply: { id: string; agentId: string; conversationId: string; requestedBy: string }, p: Proposal, now: number, limits: ToolLimits): Promise<void> {
+// A reply's proposal, pending, in the transaction that writes the agent's message (the gate of AgentReplies.answer). `id`:
+// its number, where whoever asks for it gives it one.
+export async function insertProposal(c: PoolClient, reply: { id: string; agentId: string; conversationId: string; requestedBy: string }, p: Proposal, now: number, limits: ToolLimits, id: string = randomUUID()): Promise<string> {
   await drizzleOn(c)
     .insert(toolApprovals)
-    .values({ id: randomUUID(), replyId: reply.id, agentId: reply.agentId, conversationId: reply.conversationId, requestedBy: reply.requestedBy, tool: p.tool, args: p.args, createdAt: now, expiresAt: now + limits.ttlMs })
+    .values({ id, replyId: reply.id, agentId: reply.agentId, conversationId: reply.conversationId, requestedBy: reply.requestedBy, tool: p.tool, args: p.args, createdAt: now, expiresAt: now + limits.ttlMs })
+  return id
 }
 
 // A proposal whose request was deleted has no arguments left (message-edits.ts), nor has one whose memory was, or one
@@ -129,13 +131,17 @@ function proposalIn({ args }: Pick<Row, 'args'>): Proposal {
   return 'title' in args ? { args, tool: 'create_task' } : { args, tool: 'create_channel' }
 }
 
-// The proposals on these replies, by reply, as whoever asked reads them, and whether each can't be approved now.
-export async function proposalsOn(c: PoolClient, personId: string, replyIds: readonly string[], now: number, by: Carriers): Promise<Map<string, Pick<AgentReplyView, 'approvalUnavailable' | 'proposal'>>> {
+// Whether the card of a service's own interface asked for it (connector-screens.ts), not the agent.
+export const fromScreen = ({ args }: Pick<Row, 'args'>): Pick<AgentReplyView, 'approvalFromScreen'> => ('screen' in args ? { approvalFromScreen: true } : {})
+
+// The proposals on these replies, by reply, as whoever asked reads them, whether each can't be approved now and whether
+// a card asked for it.
+export async function proposalsOn(c: PoolClient, personId: string, replyIds: readonly string[], now: number, by: Carriers): Promise<Map<string, Pick<AgentReplyView, 'approvalFromScreen' | 'approvalUnavailable' | 'proposal'>>> {
   const rows = await drizzleOn(c).select().from(toolApprovals)
     .where(and(eq(toolApprovals.requestedBy, personId), sql`${toolApprovals.replyId} = ANY (${sql.param(replyIds)}::text[])`, kept))
   const folders = await foldersOf(c, personId, rows)
   const held = await heldBack(c, personId, rows, now, by)
-  return new Map(rows.map((r) => [r.replyId, { proposal: proposalOfRow(r, now, folders), ...(held.has(r.id) ? { approvalUnavailable: true } : {}) }]))
+  return new Map(rows.map((r) => [r.replyId, { proposal: proposalOfRow(r, now, folders), ...(held.has(r.id) ? { approvalUnavailable: true } : {}), ...fromScreen(r) }]))
 }
 
 // Which of these proposals of theirs wait, but can't be approved now, by id. In a read-only snapshot.

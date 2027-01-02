@@ -314,6 +314,11 @@ test('says what happened to connectors, browsers, computers, subscriptions and w
     ['connector.access', { agent: 'Clio', level: 'read', name: 'Issues' }, L('ui.teamHistory.serviceAccess', { agent: 'Clio', level: 'read', name: 'Issues' })],
     ['connector.access', { agent: 'Clio', level: 'none', name: 'Issues' }, L('ui.teamHistory.serviceAccess', { agent: 'Clio', level: 'none', name: 'Issues' })],
     ['connector.access', undefined, L('ui.teamHistory.updated')],
+    ['connector.screens', { name: 'Issues', on: 'yes', origin: 'https://mcp.example.com' }, L('ui.teamHistory.allowedScreens', { name: 'Issues', origin: 'https://mcp.example.com' })],
+    ['connector.screens', { name: 'Issues', on: 'no', origin: 'https://mcp.example.com' }, L('ui.teamHistory.stoppedScreens', { name: 'Issues' })],
+    ['connector.action', { agent: 'Clio', before: 'reading', name: 'Issues', outcome: 'done', screen: 'yes', tool: 'create' }, L('ui.teamHistory.fromScreen', { what: L('ui.teamHistory.serviceAction', { agent: 'Clio', name: 'Issues', outcome: 'done', tool: 'create' }) })],
+    ['connector.used', { agent: 'Clio', name: 'Issues', outcome: 'done', screen: 'yes', tool: 'search' }, 'usou o cartão de Issues em uma resposta de Clio, com search'],
+    ['connector.used', { agent: 'Clio', name: 'Issues', outcome: 'unknown', screen: 'yes', tool: 'search' }, 'usou o cartão de Issues em uma resposta de Clio, com search, e não teve uma resposta válida'],
     // Kept before the server told how a reading ended, and read as it always was.
     ['connector.used', { agent: 'Clio', name: 'Issues', tool: 'search' }, 'pediu a Clio, que leu Issues com search'],
     ['connector.used', { agent: 'Clio', name: 'Issues', outcome: 'failed', tool: 'search' }, 'pediu a Clio, que tentou ler Issues com search e recebeu um erro'],

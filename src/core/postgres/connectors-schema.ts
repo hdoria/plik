@@ -23,6 +23,7 @@ const oneOf = (column: string, values: readonly string[]) =>
     `(${column} = ANY (ARRAY[${values.map((v) => `'${v}'::text`).join(", ")}]))`
   );
 const STATUSES = ["ready", "review", "signin"] as const;
+const AUDIENCES = ["both", "model", "app"] as const;
 
 // 0056: a service an administrator connected; its address and what signs in
 // to it are sealed (sealing.ts).
@@ -37,6 +38,8 @@ export const connectors = pgTable(
     leftOut: integer("left_out").notNull().default(0),
     name: text("name").notNull(),
     origin: text("origin").notNull(),
+    // 0128: when an administrator let its interfaces open. Null: none does.
+    screensAt: time("screens_at"),
     sealed: text("sealed").notNull(),
     // 0057: when a person last signed in to it. A renewal leaves it as it is.
     signedInAt: time("signed_in_at").notNull().default(0),
@@ -61,6 +64,8 @@ export const connectors = pgTable(
 export const connectorTools = pgTable(
   "connector_tools",
   {
+    // 0128: who may call it, the agent, its interface or both.
+    audience: text("audience", { enum: AUDIENCES }).notNull().default("both"),
     connectorId: text("connector_id")
       .notNull()
       .references(() => connectors.id, { onDelete: "cascade" }),
@@ -70,6 +75,8 @@ export const connectorTools = pgTable(
       .notNull(),
     name: text("name").notNull(),
     reads: boolean("reads").notNull(),
+    // 0128: where the service keeps the interface it comes with.
+    screen: text("screen"),
   },
   (t) => [
     primaryKey({ columns: [t.connectorId, t.name] }),
@@ -77,6 +84,11 @@ export const connectorTools = pgTable(
     check(
       "connector_tools_description_check",
       sql.raw("(length(description) <= 1000)")
+    ),
+    check("connector_tools_audience_check", oneOf("audience", AUDIENCES)),
+    check(
+      "connector_tools_screen_check",
+      sql.raw("((screen ~ '^ui://[!-~]+$'::text) AND (length(screen) <= 300))")
     ),
   ]
 );

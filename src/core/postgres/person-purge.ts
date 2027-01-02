@@ -11,7 +11,7 @@ import { drizzleOn } from './drizzle'
 import { forgetEmailOf } from './person-emails'
 import { forgetWordsSavedAs } from './proposal-words'
 import {
-  agentMemories, agentReplies, aiUsage, browserSessionPeople, conversations, documentEvents, documentFolderAccess, documentFolders, documents, documentVersions,
+  agentMemories, agentReplies, aiUsage, browserSessionPeople, connectorScreenRequests, connectorScreens, conversations, documentEvents, documentFolderAccess, documentFolders, documents, documentVersions,
   documentArrivals, emailOutbox, madeReceipts, messageNotices, messageReceipts, people, personalMemories, personKeys, pushDevices, readState, routines, routineWatchers, tasks, teamCardComments, teamCards, toolApprovals, unread
 } from './schema'
 
@@ -84,6 +84,10 @@ export async function purgeRemoved(c: PoolClient, id: string, now: number): Prom
   await db.update(agentReplies).set({ retryNote: null })
     .where(and(eq(agentReplies.requestedBy, id), isNotNull(agentReplies.retryNote)))
   await db.delete(toolApprovals).where(and(eq(toolApprovals.requestedBy, id), inArray(toolApprovals.tool, ['service_propose', 'create_task', 'create_wiki_page', 'edit_wiki_page', 'create_document', 'remember', 'use_network'])))
+  // What was read for them in a service, to open again in a card of theirs, and what those cards asked for.
+  const theirs = db.select({ id: agentReplies.id }).from(agentReplies).where(eq(agentReplies.requestedBy, id))
+  await db.delete(connectorScreens).where(inArray(connectorScreens.replyId, theirs))
+  await db.delete(connectorScreenRequests).where(inArray(connectorScreenRequests.replyId, theirs))
   // So does the topic of a channel proposed to them: free text on a card only they read.
   await db.update(toolApprovals).set({ args: sql`${toolApprovals.args} - 'topic'` })
     .where(and(eq(toolApprovals.requestedBy, id), eq(toolApprovals.tool, 'create_channel')))

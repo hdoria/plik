@@ -171,6 +171,7 @@ import { activeAgent, ownerIdIn, presentPerson } from './agents'
 import { activeAgentsOf } from './agent-rows'
 import { type AgentGate, type ChatAgents, conversationAt, type PostgresChat, type SentMessage } from './chat'
 import { actionNote, availableServices, mayAct, offerServices, onlyRead, readFrom, stillGranted } from './connector-use'
+import { keepScreen, screensOn } from './connector-screens'
 import type { ConnectorUse, Permit, Served, ServiceUse } from './connector-use'
 import { ComputerUse } from './computer-use'
 import type { ComputerFile } from './computer-use'
@@ -1322,6 +1323,7 @@ export class AgentReplies implements ChatAgents {
         if (!rows.length) return out
         const proposals = await proposalsOn(c, person.id, rows.map(cardOf), now, this.options)
         const questions = await questionsOn(c, person.id, ids, now)
+        const screens = await screensOn(c, ids)
         const given = await documentsShown(c, person, rows)
         const result: AgentReplyView[] = []
         for (const r of rows) {
@@ -1341,7 +1343,7 @@ export class AgentReplies implements ChatAgents {
             const held = await heldNow(c, r, 'offer')
             if (!held || !(await stillAsked(c, held, 'offer'))) view.attemptUnavailable = true
           }
-          result.push({ ...view, ...(step ? { step } : {}), ...written, ...proposal, ...(question ? { question } : {}), ...given(r) })
+          result.push({ ...view, ...(step ? { step } : {}), ...written, ...proposal, ...(question ? { question } : {}), ...given(r), ...screens.get(r.id) })
         }
         await addWork(c, conv, person, rows, result)
         return [...result, ...out]
@@ -2942,6 +2944,10 @@ export class AgentReplies implements ChatAgents {
           await giveWay(c, routine, reply, now)
         }
         if (proposal) await insertProposal(c, reply, proposal, now, this.toolLimits)
+        // An interface waits for somebody who was there: a routine's run has none.
+        if (status === 'done' && !proposal && !question && !row.by_routine) {
+          await keepScreen(c, row.id, carries.uses ?? [])
+        }
         if (question) await insertQuestion(c, { ...reply, requestId: row.request_id }, question, message.id, now, this.questionLimits)
       }
     }

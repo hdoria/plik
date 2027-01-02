@@ -1318,6 +1318,7 @@
 "Nada foi salvo: o prazo acabou ou um pedido mais novo da rotina tomou o lugar deste.":{"other":"Nothing was saved: its time ended, or a newer request from the routine took its place."},
 "Nada foi salvo: a rotina foi mudada, desligada ou apagada, ou mudou um acesso de que ela precisa.":{"other":"Nothing was saved: the routine was changed, turned off or deleted, or an access it needs changed."},
 "Vai com a conta conectada a este serviço, que é a mesma para todos aqui.":{"other":"It goes with the account connected to this service, which is the same for everyone here."},
+"O cartão já pediu isto antes, você aprovou, e a mudança foi feita. Se aprovar agora, ela pode ser feita outra vez.":{"other":"The card already asked for this. You approved it, and the change was made. If you approve it now, the change may be made again."},
 "Você mudou o texto antes de aprovar.":{"other":"You changed the text before approving."},
 "Você mudou o texto. Se aprovar, ele vai exatamente como está aqui.":{"other":"You changed the text. If you approve, it goes exactly as it reads here."},
 "Você não vê mais a pasta em que ele entraria.":{"other":"You no longer see the folder it would go in."},

@@ -216,6 +216,7 @@ export const AUDIT_KINDS = [
   'connector.renamed',
   'connector.removed',
   'connector.access',
+  'connector.screens',
   'connector.used',
   'connector.action',
   'destination.changed',

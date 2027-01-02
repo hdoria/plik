@@ -6,7 +6,7 @@ import { useCallback, useRef, useSyncExternalStore } from 'react'
 import type { AgentReplyView, BoardReplyProgress } from '../../shared/agents'
 import type { AgentAccess, CoreEvent } from '../../shared/rpc'
 import type { Agent, Message } from '../../shared/types'
-import { call } from './rpc'
+import { call, callWithTimeout } from './rpc'
 import { Refused } from './rpc-errors'
 import { serves } from './served'
 
@@ -225,8 +225,20 @@ export function useAgentReplies(conversationId: string): AgentReplyView[] {
   return useSyncExternalStore(subscribe, read, read)
 }
 
-// A proposal as the server last said it, and whether it can't be approved for now.
-type ProposalSaid = Pick<AgentReplyView, 'approvalUnavailable' | 'proposal'>
+// Whether this page has the replies of a conversation. Forgotten, it has none until they are read again.
+export function useRepliesRead(conversationId: string): boolean {
+  const read = (): boolean => replies.has(conversationId)
+  return useSyncExternalStore(subscribe, read, read)
+}
+
+// The reply a message of an agent's answers, when it is this person's.
+export function useReplyOf({ conversationId, id }: Pick<Message, 'conversationId' | 'id'>): AgentReplyView | undefined {
+  const read = (): AgentReplyView | undefined => agentRepliesIn(conversationId).find((r) => r.answerId === id)
+  return useSyncExternalStore(subscribe, read, read)
+}
+
+// A proposal as the server last said it, whether it can't be approved for now and whether a service's card asked for it.
+type ProposalSaid = Pick<AgentReplyView, 'approvalFromScreen' | 'approvalUnavailable' | 'proposal'>
 
 // What the server last said of these proposals, by id: nothing of one that left its conversation's replies, and none at
 // all of a conversation this page didn't read. The same map until one of them changes, whatever is being written there.
@@ -256,29 +268,41 @@ export function useProposalsSaid(asked: readonly { conversationId: string; id: s
 let reads = 0
 const lastRead = new Map<string, number>()
 
-// Reads the person's replies in a conversation once (opened, or came back): what is still waiting shows again.
-export function loadAgentReplies(conversationId: string): void {
-  if (!access || !serves('agentReplies')) return
+// Reads the person's replies in a conversation: as the server has them now, or nothing when it doesn't say, or the page was
+// opened again or signed out meanwhile.
+export async function readAgentReplies(conversationId: string, timeoutMs?: number): Promise<AgentReplyView[] | undefined> {
+  if (!access || !serves('agentReplies')) return undefined
   const before = said.get(conversationId) ?? 0
   const opening = pendingAtOpen
   reads += 1
   const read = reads
-  call('agentReplies', { conversationId }).then(
-    (list) => {
-      // What was asked later, and answered sooner, is newer.
-      if (opening !== pendingAtOpen || (said.get(conversationId) ?? 0) !== before || (lastRead.get(conversationId) ?? 0) > read) return
-      lastRead.set(conversationId, read)
-      remember(conversationId, list)
-      wake()
-    },
-    () => undefined
-  )
+  let list: AgentReplyView[]
+  try {
+    const asked = { conversationId }
+    list = await (timeoutMs === undefined ? call('agentReplies', asked) : callWithTimeout(timeoutMs, 'agentReplies', asked))
+  } catch {
+    return undefined
+  }
+  if (opening !== pendingAtOpen) return undefined
+  // What was asked later, and answered sooner, is newer.
+  if ((said.get(conversationId) ?? 0) === before && (lastRead.get(conversationId) ?? 0) <= read) {
+    lastRead.set(conversationId, read)
+    remember(conversationId, list)
+    wake()
+  }
+  return list
 }
 
-// Something that an approval may take changed: whether what waits can be approved is asked again, wherever this page shows it.
+// The same once, for no one in particular (opened, or came back): what is still waiting shows again.
+export function loadAgentReplies(conversationId: string): void {
+  void readAgentReplies(conversationId)
+}
+
+// Something that an approval may take changed: whether what waits can be approved is asked again, wherever this page shows
+// it. So is whether the card of a service's own interface still opens.
 export function recheckProposals(): void {
   for (const [id, list] of replies) {
-    if (list.some((r) => r.proposal?.status === 'pending')) {
+    if (list.some((r) => r.proposal?.status === 'pending' || r.screen !== undefined)) {
       loadAgentReplies(id)
     }
   }

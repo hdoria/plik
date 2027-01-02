@@ -8,7 +8,9 @@ import type { IncomingMessage, Server, ServerResponse } from "node:http";
 import { OAuthClientMetadataSchema } from "@modelcontextprotocol/sdk/shared/auth.js";
 import {
   CallToolRequestSchema,
+  InitializeRequestSchema,
   JSONRPCRequestSchema,
+  ReadResourceRequestSchema,
 } from "@modelcontextprotocol/sdk/types.js";
 
 export interface FakeTool {
@@ -44,6 +46,10 @@ export interface FakeRemote {
   beforeList?: () => Promise<void>;
   // How a tool answers; undefined leaves the answer to the handler's `res`.
   answers: Record<string, FakeAnswer>;
+  // What each address of its own reads as, when asked.
+  resources: Record<string, unknown>;
+  // What each session said it can do, in order.
+  greeted: unknown[];
   // none: open to anyone. token: this bearer. oauth: a token it gave.
   auth: "none" | "oauth" | { token: string };
   stream: boolean;
@@ -58,8 +64,11 @@ export interface FakeRemote {
     refresh: Set<string>;
     tokenAnswer?: { status: number; body: unknown };
   };
-  // What a request gets before anything else, when set.
-  before?: (req: IncomingMessage, res: ServerResponse) => boolean;
+  // What a request gets before anything else, when set, and waited for.
+  before?: (
+    req: IncomingMessage,
+    res: ServerResponse
+  ) => boolean | Promise<boolean>;
   close: () => Promise<void>;
 }
 
@@ -108,6 +117,7 @@ export async function fakeRemote(
     asked: [],
     auth: o.auth ?? "none",
     calls: [],
+    greeted: [],
     async close() {
       server.closeAllConnections();
       await new Promise((resolve) => {
@@ -121,6 +131,7 @@ export async function fakeRemote(
       registered: [],
     },
     origin,
+    resources: {},
     stream: o.stream ?? false,
     tools: o.tools ?? [],
     url: `${origin}/mcp`,
@@ -258,8 +269,10 @@ export async function fakeRemote(
       }
     };
     if (message.method === "initialize") {
+      const { params } = InitializeRequestSchema.parse(message);
+      fake.greeted.push(params.capabilities);
       say({
-        capabilities: { tools: {} },
+        capabilities: { resources: {}, tools: {} },
         protocolVersion: "2025-06-18",
         serverInfo: { name: "fake", version: "1" },
       });
@@ -286,6 +299,9 @@ export async function fakeRemote(
       if (result !== undefined) {
         say(result);
       }
+    } else if (message.method === "resources/read") {
+      const { params } = ReadResourceRequestSchema.parse(message);
+      say(fake.resources[params.uri] ?? { contents: [] });
     } else {
       json(res, {
         error: { code: -32_601, message: "unknown method" },
@@ -309,7 +325,7 @@ export async function fakeRemote(
         ...(rpc === undefined ? {} : { rpc }),
       });
       if (
-        fake.before?.(req, res) === true ||
+        (await fake.before?.(req, res)) === true ||
         oauth(at, body, authorization, res)
       ) {
         return;

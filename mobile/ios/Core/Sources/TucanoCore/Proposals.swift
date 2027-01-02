@@ -11,7 +11,7 @@ public enum Proposed: Hashable, Sendable {
     case editWikiPage(title: String, before: String, after: String)
     case createDocument(name: String, content: String, folder: String?, waits: Bool)
     case remember(text: String)
-    case servicePropose(service: String, call: String, sent: String, ranCode: Bool, readOutside: Bool)
+    case servicePropose(service: String, call: String, sent: String, ranCode: Bool, readOutside: Bool, repeats: Bool)
 }
 
 /// A field of the card: which one says what this app calls it, and the rest is the agent's.
@@ -40,7 +40,7 @@ extension String {
 /// What this app says of it before it is decided.
 public enum CardNote: Sendable {
     case channelOnlyYou, taskByAgent, taskUnassigned, taskOnlyYou, routineHere, routineOnlyYou, pageRest, pageEveryone
-    case documentNoFolder, documentWaits, documentReaders, memoryHere, fromRoutine, serviceAccount, serviceExactly, serviceAfterCode, serviceAfterReading, serviceAfterBoth
+    case documentNoFolder, documentWaits, documentReaders, memoryHere, fromRoutine, serviceAccount, serviceExactly, serviceAfterCode, serviceAfterReading, serviceAfterBoth, serviceRepeats
 }
 
 public struct ProposalCard: Hashable, Sendable {
@@ -151,7 +151,7 @@ public struct ToolProposal: Decodable, Identifiable, Hashable, Sendable {
 
     /// How it ended, said away from its card: a call to a service may end minutes later, so it says which one it was.
     public func saidAway(_ words: String) -> String {
-        guard case .servicePropose(let service, let call, _, _, _) = what else { return words }
+        guard case .servicePropose(let service, let call, _, _, _, _) = what else { return words }
         return "\(service.brief), \(call.brief): \(words)"
     }
 
@@ -200,8 +200,8 @@ private extension Proposed {
             return (texts((.document, name), (.folder, folder), (.documentText, content)), (folder == nil ? [.documentNoFolder] : []) + (waits ? [.documentWaits] : []) + [.documentReaders])
         case .remember(let text):
             return (texts((.memory, text)), [.memoryHere])
-        case .servicePropose(let service, let call, let sent, let ranCode, let readOutside):
-            return (texts((.service, service), (.action, call), (.sent, sent)), [.serviceAccount, .serviceExactly] + cameBefore(ranCode: ranCode, readOutside: readOutside))
+        case .servicePropose(let service, let call, let sent, let ranCode, let readOutside, let repeats):
+            return (texts((.service, service), (.action, call), (.sent, sent)), [.serviceAccount, .serviceExactly] + cameBefore(ranCode: ranCode, readOutside: readOutside) + (repeats ? [.serviceRepeats] : []))
         }
     }
 }
@@ -279,7 +279,7 @@ private func proposed(_ tool: String, _ f: inout Fields) -> Proposed? {
     case "remember":
         return .remember(text: f.words("text"))
     case "service_propose":
-        return .servicePropose(service: f.words("service"), call: f.words("call"), sent: f.words("arguments"), ranCode: f.flag("ranCode"), readOutside: f.flag("readOutside"))
+        return .servicePropose(service: f.words("service"), call: f.words("call"), sent: f.words("arguments"), ranCode: f.flag("ranCode"), readOutside: f.flag("readOutside"), repeats: f.flag("repeats"))
     default:
         return nil
     }

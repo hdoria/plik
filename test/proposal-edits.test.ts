@@ -310,6 +310,27 @@ describe("the words a person changes in a proposal", () => {
     }
   });
 
+  // They may be the very words that went the last time.
+  it("still come with the notice that the card asked for it before", () => {
+    const view = proposalView(
+      {
+        ...MAIL,
+        args: { ...MAIL.args, repeats: true },
+        channelId: null,
+        createdAt: 1,
+        decidedAt: null,
+        expiresAt: 10,
+        id: "p1",
+        status: "pending",
+      },
+      5
+    );
+    const own = withWords(MAIL, { "/body": "New" });
+    const card = own && previewOf(view, own.proposal);
+    expect(card?.tool === "service_propose" && card.arguments).toContain("New");
+    expect(card).toHaveProperty("repeats", true);
+  });
+
   it("are never told to the agent, only that they changed", () => {
     const task = approved(TASK, { title: "Private words" });
     const channel = approved(CHANNEL, { name: "private" });

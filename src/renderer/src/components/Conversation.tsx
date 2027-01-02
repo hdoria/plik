@@ -216,6 +216,7 @@ import { ComposerFiles } from './ComposerFiles'
 import { ComposerDocuments } from './ComposerDocuments'
 import { GivenDocuments } from './GivenDocuments'
 import { ComposerConsent } from './ComposerConsent'
+import { ConnectorScreen } from './ConnectorScreen'
 import { managesAgents, useAgentAccess, wasDraft } from '../postgres-agents'
 
 const resultPicture = (id: string): ReactNode => <ArtifactCard id={id} />
@@ -1653,6 +1654,7 @@ export const MessageRow = memo(function MessageRow({ message, grouped, replies, 
         <AnswerModel message={message} />
         {message.webSearches !== undefined && <WebSearches searches={message.webSearches} />}
         {message.webPages !== undefined && <WebPages pages={message.webPages} />}
+        {agent && <ConnectorScreen message={message} />}
         {message.run?.reach && <ReachNote message={message} />}
         {!resending && <Edited message={message} />}
         {/* A message of mine shows no head, nor does one that follows another of its author. Mine keeps room for its

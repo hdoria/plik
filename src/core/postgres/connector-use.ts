@@ -28,7 +28,7 @@ import { cut } from "../clip";
 import { fingerprintOf } from "../remote-mcp/fingerprint";
 import { RemoteError, remoteProblem } from "../remote-mcp/problem";
 import type { RemoteProblem } from "../remote-mcp/problem";
-import type { RemoteSession } from "../remote-mcp/session";
+import type { RemoteSession, RemoteTool } from "../remote-mcp/session";
 import { audit } from "./administration";
 import type { Asked } from "./agent-access";
 import { audienceOf } from "./agent-knowledge";
@@ -62,6 +62,8 @@ export interface ServiceUse {
   grantedAt: number;
   sent: boolean;
   progress?: PageProgress;
+  // The last reading there that came with an interface, as it was made.
+  screen?: { args: Record<string, unknown>; at: number; tool: string };
   signedInAt: number;
 }
 
@@ -280,10 +282,23 @@ function answered(
   });
 }
 
+// An interface opens on a reading that worked, while the service's may open.
+function keepScreen(
+  use: ServiceUse,
+  { screensAt }: ConnectorRow,
+  { name, screen }: RemoteTool,
+  args: Record<string, unknown>,
+  { isError }: CallAnswer
+): void {
+  if (screensAt !== null && screen !== null && isError !== true) {
+    use.screen = { args, at: screensAt, tool: name };
+  }
+}
+
 type Settled = { answer: CallAnswer } | { problem: RemoteProblem };
 
 // A call's end, told by what was not sent as well: it never rejects.
-const settled = async (call: Promise<CallAnswer>): Promise<Settled> => {
+export const settled = async (call: Promise<CallAnswer>): Promise<Settled> => {
   try {
     return { answer: await call };
   } catch (error) {
@@ -299,14 +314,32 @@ const REFUSED: ReadonlySet<RemoteProblem> = new Set([
   "unauthorized",
 ]);
 
-const outcomeOf = (end: Settled): ActionOutcome => {
+export const outcomeOf = (end: Settled): ActionOutcome => {
   if ("problem" in end) {
     return REFUSED.has(end.problem) ? "failed" : "unknown";
   }
   return end.answer.isError === true ? "failed" : "done";
 };
 
-const missing = (
+// How a reading ended, in its own entry of the history: never what it said.
+// Without it the entry says that no valid answer came, so an answer isn't
+// lost for this.
+export async function readingEnded(
+  pool: Pool,
+  entry: string,
+  outcome: ActionOutcome
+): Promise<void> {
+  try {
+    await pool.query(
+      "UPDATE activity SET detail = (detail::jsonb || $2::jsonb)::text WHERE id = $1",
+      [entry, JSON.stringify({ outcome })]
+    );
+  } catch {
+    // The next query of this answer says that the database is gone.
+  }
+}
+
+export const missing = (
   schema: Record<string, unknown>,
   args: Record<string, unknown>
 ): unknown[] =>
@@ -369,7 +402,7 @@ export const onlyRead = (service: Service): Service => ({
 const inRoutine = (a: Asked): { routine?: "yes" } =>
   a.routine === undefined ? {} : { routine: "yes" };
 
-async function offers(
+export async function offers(
   c: PoolClient,
   connectorId: string,
   name?: string
@@ -517,7 +550,10 @@ export async function mayAct(
       s.grantedAt === action.grantedAt &&
       s.level === "write"
   );
-  if (service === undefined) {
+  if (
+    service === undefined ||
+    (action.screen !== undefined && action.screen !== service.row.screensAt)
+  ) {
     return "revoked";
   }
   if (await at.blocked(service.row.origin)) {
@@ -527,7 +563,10 @@ export async function mayAct(
     return "reconnected";
   }
   const [tool] = await at.tools(action.connectorId, action.tool);
-  return tool !== undefined && fingerprintOf(tool) === action.fingerprint
+  const theirs = action.screen === undefined ? "app" : "model";
+  return tool !== undefined &&
+    tool.audience !== theirs &&
+    fingerprintOf(tool) === action.fingerprint
     ? "yes"
     : "changed";
 }
@@ -648,12 +687,13 @@ export class ConnectorUse {
         return turnedDown(call, "blocked", { output: notAllowed(place) });
       }
       const routine = a.routine?.name;
+      const offered = await offers(c, service.row.id);
       return {
         by,
         routine,
         scope: scopeOf(a, service, o.thread),
         service,
-        tools: await offers(c, service.row.id),
+        tools: offered.filter((t) => t.audience !== "app"),
       };
     });
     if (found === null || !("service" in found)) {
@@ -722,7 +762,7 @@ export class ConnectorUse {
           const found = await session.tools();
           await this.connectors.learn(used, found);
           const tool = found.tools.find((t) => t.name === wanted.tool);
-          if (tool === undefined) {
+          if (tool === undefined || tool.audience === "app") {
             return { output: failure("unknown_tool"), use };
           }
           if (!tool.reads) {
@@ -783,6 +823,7 @@ export class ConnectorUse {
           }
           kept.outcome = outcomeOf(end);
           if ("answer" in end) {
+            keepScreen(use, used, tool, page.args, end.answer);
             return {
               output: answered(end.answer, clean, use, page.progress),
               use,
@@ -818,22 +859,8 @@ export class ConnectorUse {
       };
     } finally {
       if (kept.entry !== undefined) {
-        await this.ended(kept.entry, kept.outcome);
+        await readingEnded(this.pool, kept.entry, kept.outcome);
       }
-    }
-  }
-
-  // How a reading ended, in its own entry of the history: never what it said.
-  // Without it the entry says that no valid answer came, so an answer isn't
-  // lost for this.
-  private async ended(entry: string, outcome: ActionOutcome): Promise<void> {
-    try {
-      await this.pool.query(
-        "UPDATE activity SET detail = (detail::jsonb || $2::jsonb)::text WHERE id = $1",
-        [entry, JSON.stringify({ outcome })]
-      );
-    } catch {
-      // The next query of this answer says that the database is gone.
     }
   }
 
@@ -967,6 +994,7 @@ export async function tellAction(
       name: e.action.service,
       outcome: e.outcome,
       ...(e.action.routine === undefined ? {} : { routine: "yes" }),
+      ...(e.action.screen === undefined ? {} : { screen: "yes" }),
       tool: e.action.tool,
       ...(e.action.edited === true ? { edited: "yes" } : {}),
     },

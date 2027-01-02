@@ -1008,6 +1008,46 @@ export const connectorAccess = pgTable(
     check('connector_access_level_check', sql.raw(`(level = ANY (${textArray(CONNECTION_LEVELS)}))`))
   ]
 )
+// 0128: the interface of a service that an answer came with (connector-screens.ts), for whoever asked.
+export const connectorScreens = pgTable(
+  'connector_screens',
+  {
+    replyId: text('reply_id')
+      .primaryKey()
+      .references(() => agentReplies.id, { onDelete: 'cascade' }),
+    connectorId: text('connector_id')
+      .notNull()
+      .references(() => connectors.id, { onDelete: 'cascade' }),
+    tool: text('tool').notNull(),
+    args: jsonb('args').$type<Record<string, unknown>>().notNull(),
+    grantedAt: int8('granted_at').notNull(),
+    signedInAt: int8('signed_in_at').notNull(),
+    screensAt: int8('screens_at').notNull()
+  },
+  (t) => [
+    index('connector_screens_by_connector').on(t.connectorId),
+    check('connector_screens_tool_check', sql.raw('((length(tool) >= 1) AND (length(tool) <= 128))'))
+  ]
+)
+
+// The changes such a card asked for before its last one, each as it was in toolApprovals once it ended.
+export const connectorScreenRequests = pgTable(
+  'connector_screen_requests',
+  {
+    id: text('id').primaryKey(),
+    replyId: text('reply_id')
+      .notNull()
+      .references(() => agentReplies.id, { onDelete: 'cascade' }),
+    args: jsonb('args').$type<Proposal['args']>().notNull(),
+    status: text('status', { enum: PROPOSAL_STATUSES }).notNull(),
+    createdAt: int8('created_at').notNull(),
+    decidedAt: int8('decided_at').notNull()
+  },
+  (t) => [
+    index('connector_screen_requests_by_reply').on(t.replyId),
+    check('connector_screen_requests_status_check', sql.raw(`(status <> ALL (ARRAY['pending'::text, 'running'::text]))`))
+  ]
+)
 
 // ---------- 0095: the browsers agents use (docs/adr/0017) ----------
 

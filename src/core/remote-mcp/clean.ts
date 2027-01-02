@@ -17,3 +17,24 @@ export const cleaner = (secret: {
     return safe;
   };
 };
+
+// The same, in every text of a value, its keys included.
+export const cleanIn = (
+  v: unknown,
+  clean: (text: string) => string
+): unknown => {
+  if (typeof v === "string") {
+    return clean(v);
+  }
+  if (Array.isArray(v)) {
+    return v.map((held) => cleanIn(held, clean));
+  }
+  return typeof v === "object" && v !== null
+    ? Object.fromEntries(
+        Object.entries(v).map(([key, held]) => [
+          clean(key),
+          cleanIn(held, clean),
+        ])
+      )
+    : v;
+};

@@ -129,7 +129,7 @@ const IN_A_CONVERSATION: ReadonlySet<Method> = new Set<Method>([
 // person's own folder, and whatsappState, a token of the older server. docAsk uses the AI each time, but only once the
 // person agrees to send that question.
 const ONLY_READS: ReadonlySet<Method> = new Set<Method>([
-  'agentComputers', 'docAsk', 'docHistory', 'docs', 'docSearch', 'exportAgents', 'previewAgentFile', 'readyTeam',
+  'agentComputers', 'docAsk', 'docHistory', 'docs', 'docSearch', 'exportAgents', 'openConnectorScreen', 'previewAgentFile', 'readyTeam',
   'whatsappChats', 'whatsappState', 'wiki', 'wikiChanges', 'wikiHistory', 'wikiOpenOriginal', 'wikiPage', 'wikiReview', 'wikiSchema',
   'wikiSource', 'wikiSources'
 ])

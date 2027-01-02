@@ -101,6 +101,9 @@ struct ProposalCardsTests {
             #expect(p.decidable)
             #expect(p.card?.notes == [.serviceAccount, .serviceExactly, note])
         }
+        let again = try proposal("service_propose", #"{"readOutside":true,"repeats":true}"#)
+        #expect(again.decidable)
+        #expect(again.card?.notes == [.serviceAccount, .serviceExactly, .serviceAfterReading, .serviceRepeats])
     }
 
     @Test("a long one asks to be read whole before it can be approved")
@@ -334,9 +337,9 @@ struct ProposalEditsTests {
 
     @Test("what was read before a call is still said with other words in it")
     func readBefore() throws {
-        let p = try proposal("service_propose", #"{"ranCode":true,"readOutside":true,"editable":{"tool":"service_propose","args":{"arguments":{"to":"a@example.com"}}}}"#)
+        let p = try proposal("service_propose", #"{"ranCode":true,"readOutside":true,"repeats":true,"editable":{"tool":"service_propose","args":{"arguments":{"to":"a@example.com"}}}}"#)
         let own = try #require(p.reworded(["/to": "c@example.com"]))
-        #expect(own.proposal.card?.notes.contains(.serviceAfterBoth) == true)
+        #expect(own.proposal.card?.notes == [.serviceAccount, .serviceExactly, .serviceAfterBoth, .serviceRepeats])
     }
 
     @Test("a text that cannot be used says which one")

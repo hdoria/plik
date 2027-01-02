@@ -20,6 +20,7 @@ import type { FirstSetup } from './first-setup'
 import type { ReadyTeam } from './ready-team'
 import type { FolderAccessChange } from './folder-change'
 import type { Call, CallEnd, EnteredCall } from './calls'
+import type { OpenedScreen, ScreenAnswer } from './connector-screen'
 import type { ConnectionApp, ConnectionAuth, ConnectionLevel, ConnectionTool, ConnectionsView, ConnectOutcome } from './connections'
 import type { DestinationRules } from './destinations'
 import type { ComputersView } from './computers'
@@ -728,6 +729,14 @@ export interface Api {
   removeConnection: (p: { id: string }) => void
   connectionTools: (p: { id: string }) => ConnectionTool[]
   setConnectionAccess: (p: { id: string; agentId: string; level: ConnectionLevel }) => void
+  // Whether the interfaces a service offers with its tools may open in conversations. origin: where the administrator saw
+  // that they come from. On, the service is asked for its tools again.
+  setConnectionScreens: (p: { id: string; on: boolean; origin: string }) => void
+  // The interface a connected service offered with an answer of mine (src/shared/connector-screen.ts): its page, for one
+  // frame, and the reading made again. Then what its page asks for: a reading is made, a change waits for my approval.
+  // clientId: a new UUID for each, and the number of the request it leaves, so a page that lost the answer finds it.
+  openConnectorScreen: (p: { replyId: string }) => OpenedScreen
+  callConnectorScreen: (p: { replyId: string; tool: string; arguments: Record<string, unknown>; clientId: string }) => ScreenAnswer
   // Where agents may reach (docs/postgres-destinations.md). Answers what was kept; revision: the one the person changed.
   setDestinations: (p: { restricted: boolean; domains: string[]; revision: number }) => DestinationRules
   // The installation's key at the service agents search the web with (docs/adr/0018-paginas-da-web.md), PostgreSQL's. The

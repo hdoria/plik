@@ -213,9 +213,11 @@ export function readMiniAppDataOp(raw: unknown): MiniAppDataOp | undefined {
 
 // A page of a mini-app, on the desktop (tucano://app/…) or a server (/app/<id>/index.html).
 export const isMiniAppPage = (url: string): boolean => /^tucano:\/\/app\//i.test(url) || /^https?:\/\/[^/]+\/app\/[0-9a-f-]{36}\/index\.html(?:[?#]|$)/i.test(url)
+// The page of a connected service's own interface (connector-screen.ts), wherever the server is under its address.
+const isScreenPage = (url: string): boolean => /^https?:\/\/[^?#]+\/connector-screen\/[\da-f-]{36}(?:[?#]|$)/iu.test(url)
 
 // Whether a frame may go where it's heading. A mini-app's page stays the page it was served as:
 // swapping itself for an address out there would carry what it read in that address. Its links go
-// through Tucano (tucano.open) instead. The desktop holds every frame to this (main/index.ts,
-// main/servers.ts); a browser on a server has no such hook.
-export const frameMayLeave = (from: string, isMainFrame: boolean): boolean => isMainFrame || !isMiniAppPage(from)
+// through Tucano (tucano.open) instead. A connected service's page stays too,
+// and has no links. The desktop holds every frame to this (main/index.ts, main/servers.ts); a browser on a server has no such hook.
+export const frameMayLeave = (from: string, isMainFrame: boolean): boolean => isMainFrame || !(isMiniAppPage(from) || isScreenPage(from))
