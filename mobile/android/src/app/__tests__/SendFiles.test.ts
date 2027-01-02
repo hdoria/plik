@@ -806,6 +806,33 @@ describe('the option to send the files', () => {
         stayed('A thread não está mais aqui, e a resposta não foi enviada.')
       })
 
+      test('a refresh during the computer lookup asks for the original thread again', async () => {
+        let refreshed = false
+        during('agentsWithComputer', async () => {
+          if (refreshed) return
+          refreshed = true
+          await store.reload()
+        })
+        store.enqueue('d', 'root-d', 'read', docs, TEXT)
+        await settled()
+        expect(refreshed).toBe(true)
+        expect(sent).toMatchObject([{ threadId: 'root-d', text: 'read' }])
+        expect(store.offline.pending).toEqual([])
+      })
+
+      test('repeated refreshes stop after one extra thread lookup', async () => {
+        let refreshes = 0
+        during('agentsWithComputer', async () => {
+          if (!store.messages.has('root-d') || refreshes === 3) return
+          refreshes++
+          await store.reload()
+        })
+        store.enqueue('d', 'root-d', 'read', docs, TEXT)
+        await settled()
+        expect(refreshes).toBe(2)
+        stayed('Não consegui enviar a mensagem.')
+      })
+
       test('an uncertain thread waits for a manual retry without falling back to the channel', async () => {
         const { call } = line
         line.call = (method, params) => {

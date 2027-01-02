@@ -500,15 +500,16 @@ export class Store {
     try {this.offline.discard(item)} catch {this.problem=t('Não consegui remover o envio.');return}
     this.changed()
   }
-  private sendStep(item: PendingSend, thread: ThreadStanding | null, checkedComputers: boolean) {
+  private sendStep(item: PendingSend, thread: ThreadStanding | null, checkedComputers: boolean, refreshed = false) {
     const root = item.thread
     if (root !== null && thread === 'here') {
       thread = this.threadStanding(item.conversation, root)
-      if (thread === 'here' && !this.history.sure(root)) thread = 'unsure'
+      if (thread === 'here' && !this.history.sure(root)) thread = 'looking'
     }
     return nextSendStep(item, {
       conversation: this.conversation(item.conversation) !== null,
       review: this.offline.requiresReview(item),
+      refreshed,
       called: item.leave ? this.calledBy(item.text, item.conversation) : [],
       thread,
       computers: checkedComputers ? (this.computers.known ? 'known' : 'unknown') : 'unchecked',
@@ -527,12 +528,15 @@ export class Store {
         const root = item.thread
         let thread: ThreadStanding | null = null
         let checkedComputers = false
+        let refreshed = false
         for (;;) {
           if (this.closed) return
           if (this.phase !== 'live' || item.state !== 'queued' || !this.offline.pending.includes(item)) continue queue
-          const step = this.sendStep(item, thread, checkedComputers)
+          const step = this.sendStep(item, thread, checkedComputers, refreshed)
           if (step === 'send') break
           if (step === 'checkThread' && root !== null) {
+            refreshed = checkedComputers
+            checkedComputers = false
             thread = await threadForReply(() => this.history.sure(root), () => this.lookForThread(item.conversation, root))
             continue
           }

@@ -15,6 +15,7 @@ interface QueuedMessage {
 interface Current {
   readonly conversation: boolean;
   readonly review: boolean;
+  readonly refreshed: boolean;
   readonly called: readonly Agent[];
   readonly thread: ThreadStanding | null;
   readonly computers: "unchecked" | "known" | "unknown";
@@ -34,7 +35,12 @@ export function nextSendStep(item: QueuedMessage, now: Current) {
     return "recipients";
   }
   if (item.thread !== null && now.thread !== "here") {
-    if (now.thread === null) {
+    // A snapshot can invalidate a confirmed root during the computer lookup.
+    // Recheck once. A failed lookup still waits for a manual retry.
+    if (
+      now.thread === null ||
+      (now.thread === "looking" && now.computers === "known" && !now.refreshed)
+    ) {
       return "checkThread";
     }
     return now.thread === "gone" ? "deleted" : "unknown";
