@@ -123,9 +123,11 @@ const inLook = (skin: Skin, side: Side): Record<string, string> => {
   const set = { ...NO_LOOK.light, ...NO_LOOK[side], ...EVERY_LOOK, ...declared(['skins.css', `.skin-tile[data-skin='${skin}']`]), ...(skin === 'papel' ? PAPER : {}) }
   return Object.fromEntries(Object.entries(set).map(([name, value]) => [name, onSide(value, side)]))
 }
-const inCompany = (company: keyof typeof COMPANIES, side: Side): Record<string, string> => ({ ...inLook(DEFAULT_SKIN, side), ...brandVars({ [side]: { accent: COMPANIES[company][side], accentText: '#ffffff' } }, side) })
+// What a company writes in over its color: brand.json is refused when that is under 3:1 (src/shared/brand.ts).
+const lettersOver = (accent: string): string => contrast('#ffffff', accent) >= 3 ? '#ffffff' : '#111111'
+const inCompany = (company: keyof typeof COMPANIES, side: Side): Record<string, string> => ({ ...inLook(DEFAULT_SKIN, side), ...brandVars({ [side]: { accent: COMPANIES[company][side], accentText: lettersOver(COMPANIES[company][side]) } }, side) })
 // Leve and the introduction wear a company's color too, and keep a warning of their own.
-const inCompanyWithNoLook = (company: keyof typeof COMPANIES, side: Side): Record<string, string> => ({ ...NO_LOOK.light, ...NO_LOOK[side], ...brandVars({ [side]: { accent: COMPANIES[company][side], accentText: '#ffffff' } }, side) })
+const inCompanyWithNoLook = (company: keyof typeof COMPANIES, side: Side): Record<string, string> => ({ ...NO_LOOK.light, ...NO_LOOK[side], ...brandVars({ [side]: { accent: COMPANIES[company][side], accentText: lettersOver(COMPANIES[company][side]) } }, side) })
 const ON_A_DARK_SYSTEM = declared(['styles.css', "  :root:not([data-theme='light'])"])
 const DRESSED = [...(['light', 'dark'] as const).flatMap((side) => [
   ...SKINS.map((skin) => ({ look: true, of: `${skin} ${side}`, vars: inLook(skin, side) })),
@@ -235,6 +237,28 @@ const SAID_IN_A_HUE = RULES.flatMap(({ of, set: { background = 'none', color = '
   const pointed = RULES.filter((rule) => rule.set.color === undefined && rule.of.split(', ').some((one) => POINTED.test(one) && of.split(', ').includes(one.replace(POINTED, '')))).flatMap(({ set }) => set.background ?? [])
   return hue === undefined ? [] : [...new Set(['none', background, `var(--${hue}-soft)`, ...pointed])].map((shade) => ({ color, of, shade }))
 })
+// White is white on both sides, and the page's own colors are pale on the dark one. So white goes only over a color that is
+// deep on both, and what is drawn over the accent or a green is in the tone that turns with it: --accent-text, --panel, or
+// --i-card where the introduction and the missions have colors of their own.
+const WHITE = new Set(['#fff', 'var(--on-solid)'])
+const TURNS = new Set(['var(--accent)', 'var(--i-ok)', 'var(--ok)'])
+const rootOf = (side: Side): Record<string, string> => Object.fromEntries(RULES.filter(({ of }) => of === ':root' || (side === 'dark' && of === ":root[data-theme='dark']")).flatMap(({ set }) => Object.entries(set).map(([name, value]) => [name, value!])))
+// What one rule draws over what another fills: [the mark, all that is behind it].
+const DRAWN_APART: [mark: string, behind: string[]][] = [
+  ['.bd-ck path', ['.bd-ck circle', '.bd-res.stopped .bd-ck circle']],
+  ['.intro-check path', ['.intro-check circle']],
+  ['.menu__item.is-danger:hover .icon', ['.menu__item.is-danger:hover']],
+  ['.steps-list li.is-done .steps-list__check::after', ['.steps-list li.is-done .steps-list__check']]
+]
+// Where white is over what is not a color of the page, the same on both sides:
+const WHITE_ELSEWHERE = new Set([
+  // the color a person gave an agent or a sector,
+  '.onb-template__icon', '.org-card__head', '.org-sector__mark', '.org-zone__name', '.screen__cursor svg', '.screen__name',
+  // the color of a service, or of a subject of the settings,
+  '.ai-accounts__mark', '.intro-mark', '.settings-tile', '.yt-card__glyph',
+  // and a dark veil over a picture or a screen.
+  '.composer__image-x', '.gallery__more', '.screen__status', '.workspace-manager__pic-edit', '.yt-card__title, .yt-card__fallback'
+])
 // What is written in color on a dark plate: the store's banner and the balloons of the tour.
 const ON_A_PLATE: Rule[] = [['store.css', '.lj-t-ink .lj-cover__eyebrow'], ['styles.css', '.coach__kicker'], ['styles.css', '.coach__skip']]
 
@@ -521,6 +545,32 @@ describe('the looks', () => {
     expect(faded.map(({ of }) => of)).toStrictEqual([])
     const weak = DRESSED.flatMap(({ of: who, vars }) => filled.map(({ of, set }) => ({ got: contrast(colorOf(set.color!, vars), colorOf(set.background!, vars)), of: `${who}: ${of}` }))).filter(({ got }) => !(got >= 4.5))
     expect(weak.map(({ got, of }) => `${of} ${got.toFixed(2)}`)).toStrictEqual([])
+  })
+
+  it('draw over the accent, a green and the red of white letters so that it shows, on both sides', () => {
+    const inkOf = ({ border, color, stroke }: (typeof RULES)[number]['set']): string | undefined => color ?? stroke ?? border?.replace(/^\S+ solid /u, '')
+    const fillOf = ({ background, 'background-color': color, fill }: (typeof RULES)[number]['set']): string => background ?? color ?? fill ?? 'none'
+    const behindOf = (of: string): string => fillOf(RULES.find((rule) => rule.of === of && fillOf(rule.set) !== 'none')!.set)
+    const inOne = RULES.filter(({ of, set: { color, stroke, ...set } }) => !WHITE_ELSEWHERE.has(of) && (TURNS.has(fillOf(set)) ? (color ?? stroke) !== undefined : WHITE.has(color ?? stroke ?? '') && fillOf(set).startsWith('var('))).map(({ of, set }) => ({ behind: fillOf(set), ink: inkOf(set)!, of }))
+    const apart = DRAWN_APART.flatMap(([mark, behind]) => behind.map((of) => ({ behind: behindOf(of), ink: inkOf(RULES.find((rule) => rule.of === mark)!.set)!, of: mark })))
+    const marks = [...inOne, ...apart]
+    const named = new Set(marks.map(({ of }) => of))
+    // What says that something is on, is done or is being shown.
+    expect(['.access-box--on, .access-box--part', '.app-tile__check', '.call-switch.is-sharing', '.harness__check.is-on', '.member.is-on .member__check', '.mission.is-done .mission__check', '.screen__status--you'].filter((of) => !named.has(of))).toStrictEqual([])
+    // White with nothing behind it in its own rule may be over anything, so it is named above with what it is over.
+    expect(RULES.filter(({ of, set }) => WHITE.has(set.color ?? set.stroke ?? '') && !named.has(of) && !WHITE_ELSEWHERE.has(of)).map(({ of }) => of)).toStrictEqual([])
+    expect(readFileSync(join(import.meta.dirname, '..', 'src/renderer/src/components/Board.tsx'), 'utf-8'), 'the mark of what is done').not.toMatch(/stroke="#fff"/u)
+    const weak = [...DRESSED, ...WORN].flatMap(({ look, of: who, vars }) => {
+      const set = { ...rootOf(who.includes('light') ? 'light' : 'dark'), ...inPage(vars) }
+      // This one is read, and only in a look. A company's letters over its color are its own choice, from 3:1 up.
+      return marks.map(({ behind, ink, of }) => ({ got: contrast(colorOf(ink, set), colorOf(behind, set)), least: look && of === '.screen__status--you' && !/company|product/u.test(who) ? 4.5 : 3, of: `${who}: ${of} over ${behind}` }))
+    }).filter(({ got, least }) => !(got >= least))
+    expect(weak.map(({ got, of }) => `${of} ${got.toFixed(2)}`)).toStrictEqual([])
+  })
+
+  it('keep whole the mark of an app that is already allowed, whose picture and name fade', () => {
+    const faded = RULES.filter(({ of, set }) => of.includes('.app-tile') && set.opacity !== undefined).map(({ of }) => of)
+    expect(faded).toStrictEqual(['.app-tile.is-given :is(.app-ic, .app-tile__name)'])
   })
 
   it('show in the bar, which is dark also on the light side, that an agent has just finished and that one is at its limit', () => {

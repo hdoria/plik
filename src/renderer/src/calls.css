@@ -168,7 +168,7 @@
 .call-switch.is-sharing {
   border-color: var(--accent);
   background: var(--accent);
-  color: var(--on-solid);
+  color: var(--accent-text);
 }
 .call-switch.is-plain {
   border-color: transparent;

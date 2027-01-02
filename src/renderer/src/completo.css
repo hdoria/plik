@@ -291,9 +291,6 @@
   color: inherit;
   opacity: 0.75;
 }
-:root[data-skin] .cal__day.is-today b {
-  color: var(--accent-text);
-}
 :root[data-skin] .bd {
   --bd-warn-ink: var(--toast-ink);
   --bd-page: var(--panel);
