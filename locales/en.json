@@ -12475,6 +12475,7 @@
   "ui.wiki.captureQuestion": "Enable proposals in #{name}?",
   "ui.wiki.captureBody": "The team’s AI provider will receive new message text after 10 minutes of silence or 12 messages. Usage counts against your limit and the team’s. Everyone can read proposals. Only administrators can approve them.",
   "ui.wiki.captureUnknown": "Could not confirm the wiki setting.",
+  "ui.wiki.captureChanged": "This channel changed while you were confirming. Nothing was done. See how it is now.",
   "ui.wiki.addItOnHostname": "Add it on {hostName}",
   "ui.wiki.addLocalPagesWithoutOverwriting": "Add local pages without overwriting repository pages. Name conflicts use “(Tucano’s version)”.",
   "ui.wiki.added": "Added",

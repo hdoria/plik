@@ -1,6 +1,6 @@
-// The button that has an AI read a channel to propose changes to the wiki, as someone else takes away the role that shows
-// it, or the channel itself, in the app and in a real browser (test/fixtures/held-esc.ts): only there does a button that
-// goes take the keyboard with it. What it asks and saves: test/channel-text-ui.test.tsx.
+// The button that has an AI read a channel to propose changes to the wiki, as someone else changes the channel, or takes
+// away the role that shows the button, or the channel itself, in the app and in a real browser (test/fixtures/held-esc.ts):
+// only there does a button that goes take the keyboard with it. What it asks and saves: test/channel-text-ui.test.tsx.
 // Playwright's Chromium when this machine has it, otherwise the Chrome installed; with neither, skipped.
 import { existsSync } from "node:fs";
 
@@ -103,6 +103,27 @@ const demote = async (page: Page): Promise<void> => {
   await expect.poll(async () => await asking(page).count()).toBe(0);
   // For all there is to draw.
   await page.waitForTimeout(150);
+};
+// Someone else renames the channel, or turns the proposals on or off in it.
+const edit = async (
+  page: Page,
+  news: { name?: string; wikiCapture?: boolean }[]
+): Promise<void> => {
+  await page.evaluate((all) => {
+    for (const change of all) {
+      window.heldEsc!.tells({
+        conversation: {
+          createdBy: "raven",
+          id: "sales",
+          kind: "channel",
+          members: [],
+          name: "sales",
+          ...change,
+        },
+        type: "conversation",
+      });
+    }
+  }, news);
 };
 // Someone else deletes the channel, or takes out of it `to`, who is here.
 const remove = async (page: Page, to?: string): Promise<void> => {
@@ -248,6 +269,34 @@ describe.skipIf(!browser)(
         "&harvest"
       );
     });
+
+    it.each([
+      { news: [{ name: "orders" }], what: "renames the channel" },
+      {
+        news: [{ wikiCapture: true }, { wikiCapture: false }],
+        what: "turns them on and off",
+      },
+      { news: [{ wikiCapture: true }], what: "turns them on" },
+    ])(
+      "goes back to the button as what was asked closes, and nothing is saved, once someone $what",
+      async ({ news }) => {
+        await visit(OFF, async (page) => {
+          await ask(page);
+          await edit(page, news);
+          await page.getByText(L("ui.wiki.captureChanged")).waitFor();
+          await expect(asking(page).count()).resolves.toBe(0);
+          const isOnButton = async (): Promise<boolean> =>
+            await button(page).evaluate((el) => el === document.activeElement);
+          await expect(isOnButton()).resolves.toBeTruthy();
+          // And once the button can be pressed again.
+          await expect
+            .poll(async () => await button(page).getAttribute("aria-disabled"))
+            .toBeNull();
+          await expect(isOnButton()).resolves.toBeTruthy();
+          await expect(changes(page)).resolves.toBe(0);
+        });
+      }
+    );
 
     describe("as the channel goes, and another opens in its place", () => {
       it.each([

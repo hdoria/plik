@@ -12475,6 +12475,7 @@
   "ui.wiki.captureQuestion": "Ativar propostas em #{name}?",
   "ui.wiki.captureBody": "O provedor de IA da equipe receberá o texto das novas mensagens após 10 minutos de silêncio ou 12 mensagens. O uso conta no seu limite e no da equipe. Todos podem ler as propostas. Só a administração pode aprová-las.",
   "ui.wiki.captureUnknown": "Não foi possível confirmar a configuração da wiki.",
+  "ui.wiki.captureChanged": "Este canal mudou enquanto você confirmava. Nada foi feito. Veja como ele está agora.",
   "ui.wiki.addItOnHostname": "Adicionar no {hostName}",
   "ui.wiki.addLocalPagesWithoutOverwriting": "As páginas daqui entram no repositório. Nada de lá é sobrescrito: uma página com o mesmo nome entra como \"(versão do Tucano)\".",
   "ui.wiki.added": "Entra",
