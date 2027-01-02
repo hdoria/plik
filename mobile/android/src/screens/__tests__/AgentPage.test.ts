@@ -359,6 +359,9 @@ describe('who is in a channel', () => {
       holds('sales', 'Plans')
       expect(asked()).toBe('Apagar #sales?')
       expect(fields()).toEqual(['deals', 'Plans'])
+      // Someone else deletes it meanwhile: the last name it had, and never "#?".
+      phone.store.conversation = () => null
+      expect(asked()).toBe('Apagar #sales?')
     })
 
     test('wait for the channel, and send nothing once it is gone', async () => {
