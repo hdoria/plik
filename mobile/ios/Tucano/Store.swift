@@ -1217,6 +1217,12 @@ final class Store: PreferenceKeeper {
         return phase == .live ? replyBook.over(conversationId, thread: thread) { agent($0)?.archived == true } : nil
     }
 
+    /// What keeps the channel's lead, or the AI that chooses who answers, from answering there, for whoever the server tells.
+    func leadOut(_ conversationId: String, thread: String?) -> AgentReply? {
+        _ = replyNews
+        return phase == .live ? replyBook.leadOut(conversationId, thread: thread) : nil
+    }
+
     /// Why no agent answers here, when this conversation says so over its field.
     func offOver(_ conversationId: String, thread: String?) -> AgentAccess.Off? {
         _ = replyNews

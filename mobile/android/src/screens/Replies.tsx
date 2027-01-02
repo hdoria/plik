@@ -1,14 +1,14 @@
 import { useEffect, useState } from 'react';
-import { Pressable, ScrollView, Text, View } from 'react-native';
+import { Pressable, ScrollView, Text, useWindowDimensions, View } from 'react-native';
 import { Route } from '../app/Nav';
 import { Refusal, useLive, useStore, type Store } from '../app/Store';
 import type { Message } from '../core/Models';
-import type { AgentReply } from '../core/Replies';
+import type { AgentReply, Out, Spent } from '../core/Replies';
 import { stepsOf } from '../core/RoutineSteps';
 import { AgentFace } from '../ui/Components';
 import { Field, Icon, Icons, PillButton, WorkingDots } from '../ui/Design';
 import { t } from '../ui/L10n';
-import { Sheet } from '../ui/Scaffolds';
+import { Sheet, useKeyboardHeight } from '../ui/Scaffolds';
 import { useStanding, useStops } from '../ui/Standing';
 import { body, useTheme } from '../ui/Theme';
 import { ArtifactStrip } from './Artifacts';
@@ -33,19 +33,38 @@ function goingText(store: Store, reply: AgentReply): string {
   return t('%@ está trabalhando…', nameOf(store, reply));
 }
 
+/** Who didn't answer: the agent, or the AI while it chose one. */
+const whoOf = (store: Store, reply: AgentReply): string => (reply.choosing ? t('A IA que escolhe quem responde') : nameOf(store, reply));
+
+function spentText(spent: Spent, name: string): string {
+  if (spent === 'agent') return t('%@ não respondeu: o limite de IA dele no mês não tem mais espaço para isso.', name);
+  if (spent === 'person') return t('%@ não respondeu: o seu limite de IA no mês não tem mais espaço para isso.', name);
+  return t('%@ não respondeu: o limite de IA deste mês não tem mais espaço para isso.', name);
+}
+
+/** The page's words (LeadOut.tsx), to whoever chooses who answers in the channel and not to who asked. */
+function outText(out: Out, name: string): string {
+  switch (out) {
+    case 'not-configured': return t('%@ não conseguiu responder: este servidor não tem serviço de IA.', name);
+    case 'rejected': return t('%@ não conseguiu responder: o serviço de IA recusou o pedido. Peça para quem cuida do servidor verificar.', name);
+    case 'provider-unavailable': return t('%@ não conseguiu responder: o provedor de IA não está conectado ou a chave precisa de atenção. Peça a um administrador para conferir.', name);
+    case 'signed-out': return t('%@ não respondeu: a assinatura que usa precisa que alguém entre de novo.', name);
+    case 'plan-limit': return t('%@ não respondeu: a assinatura que usa chegou ao limite do plano.', name);
+    case 'program-missing': return t('%@ não respondeu: o programa da assinatura que usa não consegue rodar neste servidor.', name);
+    case 'account-managed': return t('%@ não respondeu: o workspace da assinatura que usa impõe configurações próprias, e por isso ela não pode ser usada aqui.', name);
+    case 'account-private': return t('%@ não respondeu a alguém daqui: a assinatura que usa não atende todo mundo.', name);
+    case 'model-unavailable': return t('%@ não conseguiu responder: o modelo escolhido para esta rotina não está disponível agora.', name);
+    default: return spentText(out, name);
+  }
+}
+
 function endedText(store: Store, reply: AgentReply, over: boolean): string {
   if (reply.refusal === 'routine') return t('A resposta de %@ foi cancelada porque a rotina mudou, foi desligada ou foi apagada.', nameOf(store, reply));
   if (reply.refusal === 'access') return t('A resposta de %@ foi cancelada porque o acesso ou as informações consultadas mudaram.', nameOf(store, reply));
   if (reply.attempt === 'continue') return t('A resposta de %@ ficou incompleta.', nameOf(store, reply));
   if (reply.status === 'cancelled') return reply.choosing ? t('Você interrompeu a escolha de quem responde.') : t('Você interrompeu a resposta de %@.', nameOf(store, reply));
-  const { spent } = reply;
-  if (spent !== null) {
-    const name = reply.choosing ? t('A IA que escolhe quem responde') : nameOf(store, reply);
-    if (spent === 'agent') return t('%@ não respondeu: o limite de IA dele no mês não tem mais espaço para isso.', name);
-    if (spent === 'person') return t('%@ não respondeu: o seu limite de IA no mês não tem mais espaço para isso.', name);
-    return t('%@ não respondeu: o limite de IA deste mês não tem mais espaço para isso.', name);
-  }
-  if (reply.choosing && reply.lasting) return t('%@ não conseguiu responder.', t('A IA que escolhe quem responde'));
+  if (reply.spent !== null) return spentText(reply.spent, whoOf(store, reply));
+  if (reply.choosing && reply.lasting) return t('%@ não conseguiu responder.', whoOf(store, reply));
   if (reply.choosing && over) return t('Não deu para escolher quem responde. Marque um agente com @.');
   return reply.choosing ? t('Não deu para escolher quem responde. Marque um agente com @ ou tente de novo.') : t('%@ não conseguiu responder.', nameOf(store, reply));
 }
@@ -230,20 +249,61 @@ export function NoNews({ message }: { message: Message }) {
   return message.noNews ? <Text style={[body(13), { color: T.text3 }]}>{t('Sem novidade.')}</Text> : null;
 }
 
+/** The ✕ of a line over the field. */
+function Dismiss({ onPress }: { onPress: () => void }) {
+  const T = useTheme();
+  return (
+    <Pressable
+      onPress={onPress}
+      accessibilityRole="button"
+      accessibilityLabel={t('Dispensar')}
+      style={{ width: 44, height: 44, alignItems: 'center', justifyContent: 'center' }}
+    >
+      <Icon name={Icons.Close} size={18} color={T.text3} />
+    </Pressable>
+  );
+}
+
+const overField = { marginHorizontal: 12, marginBottom: 8, paddingLeft: 14, paddingVertical: 6, borderRadius: 16, flexDirection: 'row', alignItems: 'center', gap: 8 } as const;
+
+/** Why messages that mention no one go unanswered in this channel, and where that is chosen. These apps don't choose it yet: the page does. */
+function LeadOut({ out, name, keyboard, onDismiss }: { out: Out; name: string; keyboard: number; onDismiss: () => void }) {
+  const T = useTheme();
+  const { height } = useWindowDimensions();
+  return (
+    <View style={[overField, { backgroundColor: T.panel }]}>
+      {/* With larger letters it scrolls: the field and the last messages stay on screen. */}
+      <ScrollView style={{ flex: 1, maxHeight: Math.max(0, (height - keyboard) / 3) }} keyboardShouldPersistTaps="handled">
+        <Text accessibilityLiveRegion="polite" style={[body(14), { color: T.text2 }]}>
+          {`${outText(out, name)} ${t('Ninguém é avisado quando isso acontece com uma mensagem sem @. Quem responde a essas mensagens se escolhe nas configurações do canal, pelo navegador.')}`}
+        </Text>
+      </ScrollView>
+      <Dismiss onPress={onDismiss} />
+    </View>
+  );
+}
+
 /** What ended without a whole answer, each with another go when there is one, or put away for now. */
 export function ReplyAttempts({ conversationId, threadRootId }: { conversationId: string; threadRootId: string | null }) {
   const store = useStore();
   const T = useTheme();
   const [away, setAway] = useState<ReadonlySet<string>>(new Set());
   const [trying, setTrying] = useState<AgentReply | null>(null);
+  // Heard from here, which is there before the line: it often comes with the keyboard already up.
+  const keyboard = useKeyboardHeight();
   const over = store.replyOver(conversationId, threadRootId);
   const ended = [...store.replyAttempts(conversationId, threadRootId), ...(over != null ? [over] : [])].filter((r) => !away.has(r.id));
+  // Put away, it comes back only for another reason or another agent: each message left out for the same one is another reply.
+  const [shut, setShut] = useState('');
+  const left = store.leadOut(conversationId, threadRootId);
+  const about = left?.out != null ? `${left.agentId} ${left.out}` : '';
+  const out = about === shut ? null : left;
   // With one gone another takes its place at once, and a second quick tap would put it away unread.
-  const takes = useStanding(ended.map((r) => r.id).join());
+  const takes = useStanding([...ended.map((r) => r.id), ...(out !== null ? [about] : [])].join());
   return (
     <>
       {ended.map((reply) => (
-        <View key={reply.id} style={{ marginHorizontal: 12, marginBottom: 8, paddingLeft: 14, paddingVertical: 6, backgroundColor: T.panel, borderRadius: 16, flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+        <View key={reply.id} style={[overField, { backgroundColor: T.panel }]}>
           <Text style={[body(14), { color: T.text2, flex: 1 }]}>{endedText(store, reply, reply === over)}</Text>
           {reply !== over ? (
             <PillButton
@@ -254,16 +314,10 @@ export function ReplyAttempts({ conversationId, threadRootId }: { conversationId
               onClick={() => setTrying(reply)}
             />
           ) : null}
-          <Pressable
-            onPress={() => { if (takes()) setAway((now) => new Set(now).add(reply.id)); }}
-            accessibilityRole="button"
-            accessibilityLabel={t('Dispensar')}
-            style={{ width: 44, height: 44, alignItems: 'center', justifyContent: 'center' }}
-          >
-            <Icon name={Icons.Close} size={18} color={T.text3} />
-          </Pressable>
+          <Dismiss onPress={() => { if (takes()) setAway((now) => new Set(now).add(reply.id)); }} />
         </View>
       ))}
+      {out?.out != null ? <LeadOut key={about} out={out.out} name={whoOf(store, out)} keyboard={keyboard} onDismiss={() => { if (takes()) setShut(about); }} /> : null}
       {trying != null ? <AttemptSheet key={trying.id} reply={trying} onDismiss={() => setTrying(null)} /> : null}
     </>
   );

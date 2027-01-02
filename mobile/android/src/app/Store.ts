@@ -1613,6 +1613,11 @@ export class Store {
     return this.phase === 'live' ? this.replyBook.over(conversationId, threadId, (id) => this.agent(id)?.archived === true) : null
   }
 
+  /** What keeps the channel's lead, or the AI that chooses who answers, from answering there, for whoever the server tells. */
+  leadOut(conversationId: string, threadId: string | null): AgentReply | null {
+    return this.phase === 'live' ? this.replyBook.leadOut(conversationId, threadId) : null
+  }
+
   /** Why no agent answers here, when this conversation says so over its field. */
   offOver(conversationId: string, threadId: string | null): AgentsOff | null {
     const c = this.conversation(conversationId)

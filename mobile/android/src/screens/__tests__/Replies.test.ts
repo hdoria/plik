@@ -6,15 +6,24 @@ import { followsFinger } from '../../ui/Standing'
 import { FinishedWork, GoingReplies, NoNews, ReplyAttempts } from '../Replies'
 import { clearScreen, onScreen } from './onScreen'
 
-const { phone } = vi.hoisted(() => ({ phone: { store: {} as Record<string, unknown> } }))
+const { phone } = vi.hoisted(() => ({ phone: { store: {} as Record<string, unknown>, keyboard: (_covers: number): void => {} } }))
 vi.mock('react', async (original) => ({ ...(await original<object>()), ...(await import('./onScreen')).hooks }))
-vi.mock('react-native', () => ({ Pressable: 'Pressable', ScrollView: 'ScrollView', Text: 'Text', View: 'View' }))
+vi.mock('react-native', () => ({ Pressable: 'Pressable', ScrollView: 'ScrollView', Text: 'Text', View: 'View', useWindowDimensions: () => ({ height: 900 }) }))
 vi.mock('../../app/Nav', () => ({ Route: {}, useTabShown: () => true }))
 vi.mock('../../app/Store', () => ({ Refusal: class {}, useLive: () => '', useStore: () => phone.store, useStoreRef: () => phone.store }))
 vi.mock('../../ui/Components', () => ({ AgentFace: 'AgentFace' }))
 vi.mock('../../ui/Design', () => ({ Field: 'Field', Icon: 'Icon', Icons: {}, PillButton: 'PillButton', WorkingDots: 'WorkingDots' }))
 vi.mock('../../ui/L10n', () => ({ t: (x: string, ...args: unknown[]) => args.reduce<string>((out, arg) => out.replace('%@', String(arg)), x) }))
-vi.mock('../../ui/Scaffolds', () => ({ Sheet: 'Sheet' }))
+vi.mock('../../ui/Scaffolds', async () => {
+  const { hooks } = await import('./onScreen')
+  // As the phone's: it hears the keyboard from when it is on screen, and not that it was up before.
+  const useKeyboardHeight = (): unknown => {
+    const [covers, setCovers] = hooks.useState(0)
+    hooks.useEffect(() => { phone.keyboard = setCovers as typeof phone.keyboard }, [])
+    return covers
+  }
+  return { Sheet: 'Sheet', useKeyboardHeight }
+})
 vi.mock('../../ui/Theme', () => ({ body: () => ({}), useTheme: () => ({}) }))
 vi.mock('../Artifacts', () => ({ ArtifactStrip: 'ArtifactStrip' }))
 vi.mock('../TalkText', () => ({ TalkText: 'TalkText' }))
@@ -27,7 +36,7 @@ describe('a reply the server cancelled', () => {
   const said = (reason: string | null): string[] => {
     clearScreen()
     const over = AgentReply.decode({ id: 'r', agentId: 'a', conversationId: 'c', requestId: 'm', status: 'refused', reason })
-    phone.store = { agent: () => ({ name: 'Ana' }), replyAttempts: () => [], replyOver: () => over }
+    phone.store = { agent: () => ({ name: 'Ana' }), leadOut: () => null, replyAttempts: () => [], replyOver: () => over }
     const node = h(ReplyAttempts, { conversationId: 'c', threadRootId: null })
     expect(onScreen(node).filter((p) => p.type === 'PillButton')).toEqual([])
     return text(node)
@@ -45,7 +54,7 @@ describe('a reply that a limit on AI use had no room for', () => {
   const said = (more: Record<string, Json>, over = false): string[] => {
     clearScreen()
     const reply = AgentReply.decode({ id: 'r', agentId: 'a', conversationId: 'c', requestId: 'm', status: 'failed', reason: 'spending-limit', ...more })
-    phone.store = { agent: () => ({ name: 'Ana' }), replyAttempts: () => (over ? [] : [reply]), replyOver: () => (over ? reply : null), serves: () => true }
+    phone.store = { agent: () => ({ name: 'Ana' }), leadOut: () => null, replyAttempts: () => (over ? [] : [reply]), replyOver: () => (over ? reply : null), serves: () => true }
     return text(h(ReplyAttempts, { conversationId: 'c', threadRootId: null }))
   }
 
@@ -92,7 +101,7 @@ describe('the line of a reply that failed', () => {
     told = []
     vi.spyOn(performance, 'now').mockImplementation(() => now)
     phone.store = {
-      agent: (id: string) => ({ name: id }), replyAttempts: () => tries, replyOver: () => over,
+      agent: (id: string) => ({ name: id }), leadOut: () => null, replyAttempts: () => tries, replyOver: () => over,
       tell: (...said: unknown[]) => void told.push(said),
     }
   })
@@ -145,6 +154,133 @@ describe('the line of a reply that failed', () => {
     now += 100
     dismiss(1)
     expect([left(), told]).toEqual([['Ana', 'Beto'], [IGNORED]])
+  })
+})
+
+describe('why messages that mention no one go unanswered, over the field of a channel', () => {
+  const WHERE = 'Ninguém é avisado quando isso acontece com uma mensagem sem @. Quem responde a essas mensagens se escolhe nas configurações do canal, pelo navegador.'
+  let now: number
+  let left: AgentReply | null
+  let tries: AgentReply[]
+  let told: unknown[]
+  const out = (id: string, more: Record<string, Json> = {}): AgentReply =>
+    AgentReply.decode({ id, agentId: 'Ana', conversationId: 'c', requestId: id, status: 'failed', picked: 'lead', reason: 'plan-limit', leadOut: true, ...more })
+  const draw = () => onScreen(h(ReplyAttempts, { conversationId: 'c', threadRootId: null }))
+  const lines = (): string[] => draw().filter((p) => p.type === 'Text').map((p) => String(p.props.children))
+  const closes = () => draw().filter((p) => p.props.accessibilityLabel === 'Dispensar')
+  const close = (place = 0): void => {
+    draw()
+    now += 600
+    closes()[place]!.props.onPress!()
+  }
+
+  beforeEach(() => {
+    now = 0
+    left = out('o1')
+    tries = []
+    told = []
+    phone.keyboard = () => {}
+    vi.spyOn(performance, 'now').mockImplementation(() => now)
+    phone.store = {
+      agent: (id: string) => (id === 'hidden' || id === '' ? null : { name: id }), leadOut: () => left, replyAttempts: () => tries, replyOver: () => null,
+      tell: (...said: unknown[]) => void told.push(said),
+    }
+  })
+  afterEach(() => vi.restoreAllMocks())
+
+  test.each([
+    ['not-configured', 'Ana não conseguiu responder: este servidor não tem serviço de IA.'],
+    ['rejected', 'Ana não conseguiu responder: o serviço de IA recusou o pedido. Peça para quem cuida do servidor verificar.'],
+    ['provider-unavailable', 'Ana não conseguiu responder: o provedor de IA não está conectado ou a chave precisa de atenção. Peça a um administrador para conferir.'],
+    ['signed-out', 'Ana não respondeu: a assinatura que usa precisa que alguém entre de novo.'],
+    ['plan-limit', 'Ana não respondeu: a assinatura que usa chegou ao limite do plano.'],
+    ['program-missing', 'Ana não respondeu: o programa da assinatura que usa não consegue rodar neste servidor.'],
+    ['account-managed', 'Ana não respondeu: o workspace da assinatura que usa impõe configurações próprias, e por isso ela não pode ser usada aqui.'],
+    ['account-private', 'Ana não respondeu a alguém daqui: a assinatura que usa não atende todo mundo.'],
+    ['model-unavailable', 'Ana não conseguiu responder: o modelo escolhido para esta rotina não está disponível agora.'],
+    ['spending-limit', 'Ana não respondeu: o limite de IA deste mês não tem mais espaço para isso.'],
+  ])('says the reason and where who answers is chosen: %s', (reason, words) => {
+    left = out('o1', { reason })
+    expect(lines()).toEqual([`${words} ${WHERE}`])
+  })
+
+  test('says whose limit it was, who was choosing, and names no agent this person doesn’t see', () => {
+    left = out('o1', { reason: 'spending-limit', limitOf: 'agent' })
+    expect(lines()[0]).toBe(`Ana não respondeu: o limite de IA dele no mês não tem mais espaço para isso. ${WHERE}`)
+    left = out('o1', { agentId: '', picked: 'choosing' })
+    expect(lines()[0]).toBe(`A IA que escolhe quem responde não respondeu: a assinatura que usa chegou ao limite do plano. ${WHERE}`)
+    left = out('o1', { agentId: 'hidden' })
+    expect(lines()[0]).toBe(`O agente não respondeu: a assinatura que usa chegou ao limite do plano. ${WHERE}`)
+  })
+
+  test('offers nothing to try again, and what this person asked for keeps its line and its button', () => {
+    expect(draw().filter((p) => p.type === 'PillButton')).toEqual([])
+    tries = [AgentReply.decode({ id: 'r1', agentId: 'Beto', conversationId: 'c', requestId: 'm', status: 'failed' })]
+    expect(draw().filter((p) => p.type === 'PillButton').map((p) => p.props.title)).toEqual(['Tentar de novo'])
+    expect(lines().map((words) => words.split(' ')[0])).toEqual(['Beto', 'Ana'])
+    close(1)
+    expect(lines().map((words) => words.split(' ')[0])).toEqual(['Beto'])
+  })
+
+  test('closed, the next message left out for the same reason does not bring it back; another reason or another agent does', () => {
+    close()
+    expect(lines()).toEqual([])
+    left = out('o2')
+    expect(lines()).toEqual([])
+    left = null
+    expect(lines()).toEqual([])
+    left = out('o3')
+    expect(lines()).toEqual([])
+    left = out('o4', { reason: 'signed-out' })
+    expect(lines()).toHaveLength(1)
+    close()
+    left = out('o5', { reason: 'signed-out', agentId: 'Beto' })
+    expect(lines()).toHaveLength(1)
+    close()
+    left = out('o6', { reason: 'spending-limit', agentId: 'Beto' })
+    close()
+    left = out('o7', { reason: 'spending-limit', limitOf: 'agent', agentId: 'Beto' })
+    expect(lines()).toHaveLength(1)
+  })
+
+  test('goes when the agent answers there again', () => {
+    expect(lines()).toHaveLength(1)
+    left = null
+    expect([lines(), closes()]).toEqual([[], []])
+  })
+
+  test('a second quick tap on ✕ does not put away the line that came down to its place, nor does one meant for what was there put it away', () => {
+    tries = [AgentReply.decode({ id: 'r1', agentId: 'Beto', conversationId: 'c', requestId: 'm', status: 'failed' })]
+    left = null
+    draw()
+    now += 600
+    left = out('o1')
+    draw()
+    now += 100
+    closes()[1]!.props.onPress!()
+    expect([lines().length, told]).toEqual([2, [IGNORED]])
+    close(1)
+    now += 100
+    closes()[0]!.props.onPress!()
+    expect([lines().map((words) => words.split(' ')[0]), told]).toEqual([['Beto'], [IGNORED, IGNORED]])
+  })
+
+  test('a screen reader hears it when it comes, and its ✕ has a name', () => {
+    const [words] = draw().filter((p) => p.type === 'Text')
+    expect([words?.props.accessibilityLiveRegion, words?.props.numberOfLines]).toEqual(['polite', undefined])
+    expect(closes().map((p) => p.props.accessibilityRole)).toEqual(['button'])
+  })
+
+  test('takes at most a third of what the keyboard leaves, and the rest of it scrolls', () => {
+    const tallest = () => (draw().find((p) => p.type === 'ScrollView')?.props.style as { maxHeight: number }).maxHeight
+    expect(tallest()).toBe(300)
+    phone.keyboard(300)
+    expect(tallest()).toBe(200)
+    // The person is still writing when the next one comes.
+    left = null
+    draw()
+    left = out('o2')
+    expect(tallest()).toBe(200)
   })
 })
 

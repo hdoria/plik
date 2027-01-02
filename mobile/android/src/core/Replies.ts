@@ -15,10 +15,16 @@ export type Attempt = 'retry' | 'continue'
 export type Refusal = 'routine' | 'access' | 'unknown'
 
 /** The failures that stay until someone sees to the AI service (src/shared/agents.ts LASTING_FAILURES). */
-const LASTING = new Set([
+const LASTING = [
   'not-configured', 'rejected', 'provider-unavailable', 'signed-out', 'plan-limit', 'program-missing', 'account-managed', 'account-private', 'spending-limit',
   'model-unavailable',
-])
+] as const
+
+/** Whose month's limit on AI use had no room for a reply. */
+export type Spent = 'agent' | 'person' | 'installation'
+
+/** What keeps a channel's lead, or the AI that chooses who answers there, from answering: a failure that stays, and of a limit, whose it was. */
+export type Out = Exclude<(typeof LASTING)[number], 'spending-limit'> | Spent
 
 /** An agent at work on something this person asked, wherever it is, as a header or a list says it. */
 export interface AtWork {
@@ -150,13 +156,20 @@ export class AgentReply {
 
   /** Nothing the person does in the conversation helps: someone has to see to the AI service. */
   get lasting(): boolean {
-    return this.reason !== null && LASTING.has(this.reason)
+    return LASTING.some((reason) => reason === this.reason)
   }
 
   /** Whose month's limit on AI use had no room for it. null: that isn't why it failed. */
-  get spent(): 'agent' | 'person' | 'installation' | null {
+  get spent(): Spent | null {
     if (this.status !== 'failed' || this.reason !== 'spending-limit') return null
     return this.limitOf === 'agent' || this.limitOf === 'person' ? this.limitOf : 'installation'
+  }
+
+  /** Why this one keeps whoever answers in the channel from answering. null: it doesn't, or for a reason that this app has no words for, and then, as on the page, nothing is said. */
+  get out(): Out | null {
+    if (!this.leadOut) return null
+    const reason = LASTING.find((known) => known === this.reason)
+    return reason === 'spending-limit' ? this.spent : (reason ?? null)
   }
 
   /** What the server takes on it now that it ended, by the page's rule (ReplyRows.tsx canAttempt). */
@@ -500,6 +513,16 @@ export class ReplyBook {
     if (last.status === 'refused') return last.picked === null ? last : null
     if (last.status !== 'failed' || last.reason === null || last.reason === 'revoked') return null
     return this.attempts(conversationId, threadId, archived).includes(last) ? null : last
+  }
+
+  /**
+   * Why messages that mention no one go unanswered in a channel, told only to whoever chooses who answers there. The first
+   * alone, and over the channel's field, not a thread's, by the page's rule (PostgresAgents.tsx LeadOut).
+   */
+  leadOut(conversationId: string, threadId: string | null): AgentReply | null {
+    if (threadId !== null) return null
+    const first = this.shown(conversationId).find((r) => r.leadOut)
+    return first === undefined || first.out === null ? null : first
   }
 
   /**
