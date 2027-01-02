@@ -4,11 +4,11 @@ import { existsSync, mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
-import { Pool } from "pg";
-import type { PoolClient, QueryResult } from "pg";
+import type { Pool, PoolClient, QueryResult } from "pg";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 
 import { searchMessages } from "../src/core/postgres/history";
+import { openPool } from "../src/core/postgres/installation";
 import { PostgresPeople } from "../src/core/postgres/people";
 import { foldText } from "../src/shared/fold-text";
 import type { MessageHit } from "../src/shared/types";
@@ -217,7 +217,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         return (WRITTEN[random(WRITTEN.length)]?.(words) ?? words).trim();
       }).filter((q) => q.length >= 2);
       // All at once, the last one waits for its connection longer than the installation's own pool lets it.
-      const patient = new Pool({
+      const patient = openPool({
         ...connection(loadProof(root)[0]!, "app"),
         connectionTimeoutMillis: 60_000,
       });
