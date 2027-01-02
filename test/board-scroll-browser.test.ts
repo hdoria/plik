@@ -1616,6 +1616,96 @@ describe.skipIf(!browser)("the quiet buttons of a board", () => {
   });
 });
 
+// Where a card says how its parts go beside its buttons: how far those words are below the ones of each button. What is
+// measured, to half a pixel, is the line that the letters stand on: an empty box among them stands there too, whatever
+// their size.
+const besideParts = async (page: Page): Promise<string[]> =>
+  await page.evaluate(() =>
+    [...document.querySelectorAll(".bd-acts .bd-of")].flatMap((parts) =>
+      [...(parts.parentElement?.querySelectorAll(".bd-btn") ?? [])].map(
+        (button) => {
+          const [its = Number.NaN, mine = Number.NaN] = [button, parts].map(
+            (el) => {
+              const words = document.createElement("span");
+              const mark = document.createElement("span");
+              mark.style.display = "inline-block";
+              words.append(mark, ...el.childNodes);
+              el.append(words);
+              const { bottom } = mark.getBoundingClientRect();
+              mark.remove();
+              words.replaceWith(...words.childNodes);
+              return bottom;
+            }
+          );
+          return `${button.textContent}: ${Math.round((mine - its) * 2) / 2}`;
+        }
+      )
+    )
+  );
+
+describe.skipIf(!browser)("what a card says of its parts", () => {
+  it("is on the line of the letters of the buttons beside it, in every look", async () => {
+    await visit(
+      "parts",
+      async (page) => {
+        const level = ["Approve", "Refuse", "Answer", "Cancel"]
+          .map((button) => `${button}: 0`)
+          .join("; ");
+        const wrong = await wrongInLooks(page, async () => {
+          const seen = await besideParts(page);
+          return seen.join("; ") === level ? [] : [seen.join("; ")];
+        });
+        expect(wrong).toStrictEqual([]);
+      },
+      // With room for the buttons and for these words on one line, whatever the letters of the look.
+      { viewport: { height: 800, width: 1920 } }
+    );
+  });
+
+  it.each([
+    { on: "a computer", screen: COMPUTER },
+    { on: "a phone", screen: PHONE },
+  ])(
+    "is cut at the edge of the card, below the buttons, when it is too much for their line, on $on",
+    async ({ screen }) => {
+      const name =
+        "Cedar of the north garden, the orchard, the greenhouse and the shed by the river";
+      await visit(
+        `parts&name=${encodeURIComponent(name)}`,
+        async (page) => {
+          const seen = await page.evaluate(() =>
+            [...document.querySelectorAll<HTMLElement>(".bd-acts .bd-of")].map(
+              (parts) => {
+                const line = parts.parentElement;
+                const buttons = [...(line?.querySelectorAll(".bd-btn") ?? [])];
+                const words = parts.getBoundingClientRect();
+                return {
+                  below: buttons.every(
+                    (el) => el.getBoundingClientRect().bottom <= words.top
+                  ),
+                  cut: parts.scrollWidth > parts.clientWidth,
+                  end: getComputedStyle(parts).textOverflow,
+                  inside:
+                    words.right <=
+                    (line?.getBoundingClientRect().right ?? 0) + 0.5,
+                };
+              }
+            )
+          );
+          const right = {
+            below: true,
+            cut: true,
+            end: "ellipsis",
+            inside: true,
+          };
+          expect(seen).toStrictEqual([right, right]);
+        },
+        screen
+      );
+    }
+  );
+});
+
 describe.skipIf(!browser)("what is quiet outside the person's board", () => {
   let serveQuiet: typeof serve;
   beforeAll(async () => {

@@ -17936,6 +17936,8 @@ button.agent-card__now:hover {
 /* "Precisa de você": compact, the question in a line, the answer in the panel. */
 .bd-card.wait .bd-ask { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .bd-ask b { color: var(--text); font-weight: 600; }
+/* The words beside the buttons are smaller than theirs, so the two stand on one line, and not with one middle. */
+.bd-card .bd-acts { align-items: baseline; }
 .bd-acts .bd-of { margin-left: 2px; color: var(--text-3); font-size: 11.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .bd .bd-more-done { align-self: flex-start; padding: 6px 8px; border-radius: 8px; color: var(--text-2); font-size: 12.5px; }
 .bd .bd-more-done:hover { background: var(--hover); color: var(--text); }
