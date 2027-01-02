@@ -29,6 +29,7 @@ vi.mock('../src/renderer/src/rpc', async (original) => ({ ...await original<type
 vi.mock('../src/renderer/src/store', async (original) => ({
   ...await original<typeof import('../src/renderer/src/store')>(),
   getState: () => state,
+  readFormList: async () => true,
   navigate: vi.fn(), openThread: vi.fn(),
   useStore: <T,>(select: (s: State) => T): T => select(state)
 }))
@@ -73,17 +74,13 @@ const fill = async () => {
   await type(document.querySelector('.routine-form textarea')!, 'Summarize the last week.')
 }
 const save = () => click(button('createRoutine')!)
+const another = async () => { await click(find('.routine-form .form-foot .btn--primary')) }
 const ids = (): unknown[] => call.mock.calls.map(([, params]) => isRecord(params) ? params.clientId : undefined)
-const fails = async (error: Error): Promise<void> => {
-  call.mockRejectedValueOnce(error)
-  await save()
-  expect(document.querySelector('.routine-form')!.textContent).toContain(error.message)
-}
 // The agent's DM is opened on the way to a save, and the answer is what gets lost: what the form says of the routine.
-const loses = async (key = 'createRoutine'): Promise<'maybe saved' | 'not saved' | undefined> => {
+const loses = async (): Promise<'maybe saved' | 'not saved' | undefined> => {
   call.mockClear()
   call.mockRejectedValueOnce(new NoAnswer(L('ui.rpc.noConfirmation')))
-  await click(button(key)!)
+  await another()
   expect(call.mock.calls.map(([method]) => method)).toStrictEqual(['openDm'])
   const said = document.querySelector('.routine-form')!.textContent
   if (said.includes(L('ui.rpc.changeNotConfirmed'))) {
@@ -92,10 +89,10 @@ const loses = async (key = 'createRoutine'): Promise<'maybe saved' | 'not saved'
   return said.includes(word('notSaved')) ? 'not saved' : undefined
 }
 // The DM opens, and the save ends so.
-const sends = async (error: Error, key = 'createRoutine'): Promise<void> => {
+const sends = async (error: Error): Promise<void> => {
   call.mockResolvedValueOnce('dm-cedar').mockRejectedValueOnce(error)
-  await click(button(key)!)
-  expect(document.querySelector('.routine-form')!.textContent).toContain(error.message)
+  await another()
+  expect(document.querySelector('.routine-form')!.textContent).toContain(error instanceof RpcRejection && !(error instanceof FailedError) ? error.message : L('ui.formDrafts.unknown'))
 }
 const off = () => act(async () => agentNews({ type: 'agent_access', access: { service: 'unavailable', manage: false } }))
 // It ran on the 9th and turned itself off. By now it is the 10th, at 08:00.
@@ -169,28 +166,23 @@ describe('routines on PostgreSQL', () => {
     // The routine itself, sent and never answered, may have been saved.
     call.mockResolvedValueOnce('dm-cedar').mockRejectedValueOnce(new NoAnswer(L('ui.rpc.changeNotConfirmed')))
     await save()
-    expect(form.textContent).toContain(L('ui.rpc.changeNotConfirmed'))
+    expect(form.textContent).toContain(L('ui.formDrafts.duplicate'))
     expect(form.textContent).not.toContain(word('notSaved'))
-    await save()
+    await another()
     expect(document.querySelector('.routine-form')).toBeNull()
   })
 
-  it('doesn’t say that the routine wasn’t saved once a save of the form got no answer, whatever is typed or refused later', async () => {
+  it('keeps the original uncertain until an explicit choice, even after more typing', async () => {
     await render()
     await fill()
     await expect(loses()).resolves.toBe('not saved')
     await sends(new NoAnswer(L('ui.rpc.changeNotConfirmed')))
-    await expect(loses()).resolves.toBe('maybe saved')
-    // No longer allowed, which says nothing of the time before.
-    await sends(new Refused('Not now', 'not-allowed'))
+    expect(button('createRoutine')).toBeUndefined()
     await expect(loses()).resolves.toBe('maybe saved')
     await type(document.querySelector('.routine-form textarea')!, 'Summarize the month.')
     await expect(loses()).resolves.toBe('maybe saved')
-    await sends(new Refused('Too many routines', 'not-allowed'))
-    await expect(loses()).resolves.toBe('maybe saved')
-    await save()
+    await another()
     expect(document.querySelector('.routine-form')).toBeNull()
-    // Another form has sent nothing yet.
     await fill()
     await expect(loses()).resolves.toBe('not saved')
   })
@@ -198,7 +190,7 @@ describe('routines on PostgreSQL', () => {
   it('still says that the routine wasn’t saved when the server refused every save of the form', async () => {
     await render()
     await fill()
-    await sends(new Refused('Not now', 'not-allowed'))
+    await sends(new Refused('Not now', 'invalid'))
     await expect(loses()).resolves.toBe('not saved')
     await sends(new RpcRejection('Not now either'))
     await type(document.querySelector('.routine-form textarea')!, 'Summarize the month.')
@@ -219,15 +211,15 @@ describe('routines on PostgreSQL', () => {
     await expect(loses()).resolves.toBe('maybe saved')
   })
 
-  it('says the same with no PostgreSQL, where a new routine has no id of its own', async () => {
+  it('also requires a choice on a local workspace with no receipt lookup', async () => {
     setServed({})
     await render()
     await fill()
     await expect(loses()).resolves.toBe('not saved')
-    await sends(new Refused('Not now', 'not-allowed'))
+    await sends(new Refused('Not now', 'invalid'))
     await expect(loses()).resolves.toBe('not saved')
     await sends(new NoAnswer('No answer'))
-    expect(call.mock.lastCall?.[1]).not.toHaveProperty('clientId')
+    expect(call.mock.lastCall?.[1]).toHaveProperty('clientId')
     await expect(loses()).resolves.toBe('maybe saved')
   })
 
@@ -237,69 +229,40 @@ describe('routines on PostgreSQL', () => {
     await click(icon('edit'))
     await click(select('whereToPost'))
     await click(document.querySelectorAll('[role=option]')[0]!)
-    await expect(loses('save')).resolves.toBe('not saved')
-    await sends(new Refused('Not now', 'not-allowed'), 'save')
-    await expect(loses('save')).resolves.toBe('not saved')
-    await sends(new NoAnswer('No answer'), 'save')
-    await expect(loses('save')).resolves.toBe('maybe saved')
+    await expect(loses()).resolves.toBe('not saved')
+    await sends(new Refused('Not now', 'invalid'))
+    await expect(loses()).resolves.toBe('not saved')
+    await sends(new NoAnswer('No answer'))
+    await expect(loses()).resolves.toBe('maybe saved')
   })
 
-  it('sends the same new routine again with the same id, another one with another, and a change with none', async () => {
+  it('never reuses an undated id, even after restoring the original wording', async () => {
     await render({ conversations: [dm], routines: [personal] })
     await fill()
     const prompt = document.querySelector<HTMLTextAreaElement>('.routine-form textarea')!
-    await fails(new NoAnswer('No answer'))
-    await fails(new Refused('Not now', 'not-allowed'))
-    // The server reads both as the same: a space at the end, and a day taken out and put back.
-    await type(prompt, 'Summarize the last week. ')
-    const monday = document.querySelectorAll('.routine-form .days button')[1]!
-    await click(monday)
-    await click(monday)
-    await fails(new NoAnswer('No answer'))
+    call.mockRejectedValueOnce(new NoAnswer('No answer'))
+    await save()
     await type(prompt, 'Summarize the month.')
-    await fails(new NoAnswer('No answer'))
     await type(prompt, 'Summarize the last week.')
-    await type(document.querySelector('.routine-form input[type=time]')!, '10:00')
-    await fails(new NoAnswer('No answer'))
-    await type(document.querySelector('.routine-form input[type=time]')!, '09:00')
-    await fails(new Refused('Deleted', 'not-found'))
-    await save()
-    expect(document.querySelector('.routine-form')).toBeNull()
-    const [first, again, tidied, otherWords, otherTime, back, anew] = ids()
-    expect(first).toMatch(/^[\w-]{1,100}$/u)
-    expect([again, tidied, back]).toStrictEqual([first, first, first])
-    expect(new Set([first, otherWords, otherTime, anew]).size).toBe(4)
-
-    await fill()
-    await save()
-    expect(ids().slice(0, 7)).not.toContain(ids()[7])
-
+    expect(button('createRoutine')).toBeUndefined()
+    expect(find('.routine-form .form-foot .btn--primary').textContent).toBe(L('ui.formDrafts.another'))
+    expect(ids()).toHaveLength(1)
+    await another()
+    expect(ids()[0]).toMatch(/^[\w-]{1,100}$/u)
+    expect(ids()[1]).not.toBe(ids()[0])
     await click(find('.cal__ev'))
     await click(icon('edit'))
     await click(button('save')!)
-    await click(find('.cal__ev'))
-    await click(find('.cal-pop [role=switch]'))
-    expect(call.mock.calls.slice(8)).toMatchObject([['saveRoutine', { routine: { id: personal.id } }], ['saveRoutine', { routine: { id: personal.id } }]])
-    expect(ids().slice(8)).toStrictEqual([undefined, undefined])
+    expect(ids()).toHaveLength(3)
+    expect(ids()[2]).toBeUndefined()
   })
 
-  it('forgets only the id of the one that was deleted: another sent and never answered keeps its own', async () => {
+  it('clears the window on a refusal that ends access', async () => {
     await render({ conversations: [dm] })
     await fill()
-    const prompt = document.querySelector<HTMLTextAreaElement>('.routine-form textarea')!
-    await fails(new NoAnswer('No answer'))
-    await type(prompt, 'Summarize the month.')
-    await fails(new NoAnswer('No answer'))
-    await fails(new Refused('Deleted', 'not-found'))
-    // The first one comes late, and what this person is told stays, with the form open.
-    await render({ routines: [personal] })
-    expect(document.querySelector('.routine-form')!.textContent).toContain('Deleted')
-    expect(call).toHaveBeenCalledTimes(3)
-    await type(prompt, 'Summarize the last week.')
+    call.mockRejectedValueOnce(new Refused('Denied', 'not-allowed'))
     await save()
-    const [first, second, refused, back] = ids()
-    expect(second).not.toBe(first)
-    expect([refused, back]).toStrictEqual([second, first])
+    expect(document.querySelector('.routine-form')).toBeNull()
   })
 
   it.each(['once', 'onADate', 'monthly'])('saves %s with the existing DM', async (mode) => {

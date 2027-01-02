@@ -1,4 +1,4 @@
-import { WorkSummary, ActivityFeed } from './ActivityFeed'
+import { TodayFeed, TodaySummary } from './TodayDay'
 import { resolveTarget, type RequestTarget } from '../core/Workflows'
 import { Sheet } from '../ui/Scaffolds'
 import AsyncStorage from '@react-native-async-storage/async-storage'
@@ -31,6 +31,7 @@ import { LineNotice } from '../app/LineNotice'
 import { Route, useNav } from '../app/Nav'
 import { Notifications } from '../app/Notifications'
 import { Refusal, useStore, type Store } from '../app/Store'
+import { useTab } from '../app/Tab'
 import { emphasized, markdownSafe } from '../app/TabBar'
 import { Agent, Question, Routine } from '../core/Models'
 import { type Need, needId } from '../core/Needs'
@@ -111,7 +112,7 @@ export function TodayScreen({ openConversation }: { openConversation: (id: strin
           {store.phase === 'live' && store.team.length > 0 ? <TeamLine openConversation={openConversation} /> : null}
           <AgentsPaused />
         </View>
-        {store.phase === 'live' ? <WorkSummary /> : store.phase !== 'signedOut' && store.conversations.length > 0 ?
+        {store.phase === 'live' ? <TodaySummary /> : store.phase !== 'signedOut' && store.conversations.length > 0 ?
           <View style={[card(T), {marginHorizontal:20, gap:12}]}>
             <Text style={[body(17,'bold'),{color:T.text}]}>{t('Conversas recentes')}</Text>
             <Text style={[body(15),{color:T.text2}]}>{t('Dados salvos no aparelho. As pendências serão atualizadas quando a conexão voltar.')}</Text>
@@ -132,7 +133,7 @@ export function TodayScreen({ openConversation }: { openConversation: (id: strin
         ) : !anyoneWorking && store.phase === 'live' && store.inboxKnown ? (
           <AllClear style={{ marginHorizontal: 20 }} />
         ) : null}
-        {store.phase === 'live' && <ActivityFeed />}
+        {store.phase === 'live' && <TodayFeed />}
         {store.phase === 'live' && <View style={{ paddingHorizontal: 20 }}><FirstSteps /></View>}
         {store.phase === 'live' && !store.isAdmin && store.serves('setPush') ? <AlertsCard style={{ marginHorizontal: 20 }} /> : null}
       </ScrollView>
@@ -717,6 +718,8 @@ function ScaleOnChange({ id, children }: { id: string; children: ReactNode }) {
 
 export function AskBar({ dictation, openConversation }: { dictation: Dictation; openConversation: (id: string) => void }) {
   const store = useStore()
+  const nav = useNav()
+  const tab = useTab()
   const T = useTheme()
   const [ask, setAsk] = useState('')
   const [sending, setSending] = useState(false)
@@ -753,7 +756,7 @@ export function AskBar({ dictation, openConversation }: { dictation: Dictation; 
         if (id != null) {
           if (await store.send(text, id, store.todaySends)) {
             setAsk('')
-            Keyboard.dismiss()
+            if (nav.tab === tab) Keyboard.dismiss() // in another tab, it is up for what the person writes there
             openConversation(id)
           }
         } else {

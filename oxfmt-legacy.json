@@ -715,7 +715,6 @@
   "src/renderer/src/components/waiting.ts",
   "src/renderer/src/components/wiki-quadtree.ts",
   "src/renderer/src/composer-attach.ts",
-  "src/renderer/src/composer-drafts.ts",
   "src/renderer/src/connector-icon.ts",
   "src/renderer/src/connector-logos.ts",
   "src/renderer/src/desktop.css",

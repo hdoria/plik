@@ -4,12 +4,15 @@
 public struct Served: Equatable, Sendable {
     public let methods: Set<String>?
     private(set) var historyPages = false
+    /// It reads the documents of a message for an agent without a computer (src/shared/rpc.ts).
+    public private(set) var readsDocuments = false
 
     public init(_ methods: Set<String>? = nil) { self.methods = methods }
 
     /// What the snapshot's `postgres` says. There with no list that can be read, nothing is answered.
     init(_ postgres: JSON) {
         historyPages = postgres["historyPages"] == .bool(true)
+        readsDocuments = postgres["readsDocuments"] == .bool(true)
         guard case .object(let o) = postgres, case .array(let list)? = o["methods"] else { methods = []; return }
         methods = Set(list.compactMap { if case .string(let name) = $0 { name } else { nil } })
     }
@@ -37,10 +40,10 @@ public struct Served: Equatable, Sendable {
     /// the Android app's Methods.test.ts compares). Such a server always sends its list, so one without a list answers none.
     private static let listedOnly: Set<String> = [
         "addRunner", "agentComputers", "agentDesk", "agentMemories", "agentReplies", "agentsWithComputer", "aiAccountSignIn",
-        "aiLimitOf", "aiOptions", "aiSettings", "arrival", "askMyEmail", "cancelAgentReply", "cancelAiAccount", "changeDesk",
+        "aiLimitOf", "aiOptions", "aiSettings", "arrival", "askMyEmail", "beginFormSave", "cancelAgentReply", "cancelAiAccount", "changeDesk",
         "channelSummary", "checkAiProvider", "checkConnection", "checkRunner", "closeSharedInvite", "companySignIn", "confirmMyEmail",
         "configureRoutineWebhook", "connectAiAccount", "connectAiProvider", "connectCompanySignIn", "connectService",
-        "connectionEditDone", "connectionTools", "connections", "continueAgentReply", "createAgent", "createSharedInvite",
+        "connectionEditDone", "connectionTools", "connections", "continueAgentReply", "createAgent", "createSharedInvite", "dayWork",
         "declineCall", "deleteRole", "deleteTeam", "disconnectCompanySignIn", "dismissAiLimit", "docAddVersion", "draftAgent",
         "editAgentMemory", "editConnection", "effectiveAccess",
         "endArrival", "exportAgents", "finishAiAccount", "firstSetup", "importAgentFile", "invitePerson",
@@ -49,12 +52,12 @@ public struct Served: Equatable, Sendable {
         "previewAgentFile", "putOffFirstSetup", "react", "reactivatePerson", "readNotices", "reconnectService",
         "releaseAgent", "removeAgentMemory", "removeAiAccount", "removeAiProvider", "removeConnection",
         "removeRoutineWebhook", "removeRunner", "removeTeamCard", "removeTeamCardComment", "renameAiAccount", "renameConnection",
-        "retryAgentReply", "routineRuns", "routineSources", "routineSteps", "routineWebhook", "saveRole", "saveTeam", "saveTeamCard",
+        "retryAgentReply", "routineMade", "routineRuns", "routineSources", "routineSteps", "routineWebhook", "saveRole", "saveTeam", "saveTeamCard",
         "saveTeamCardComment",
         "setAiAccountAudience", "setAiDefault", "setAiLimit", "setAiLimitOf", "setChannelAnswers", "setComputerAccess",
         "setConnectionAccess", "setDestinations", "setMemberPermissions", "setMyFold", "setMyLanguage",
         "setMySkin", "setMyTheme", "setMyTyping", "setPersonRoles", "setTeamColumns", "setTeamGrants",
-        "setTeamManagers", "setTeamPeople", "setWebPush", "setWorkspacePicture", "sharedInvite", "signInAiAccount", "startCall",
+        "setTeamManagers", "setTeamPeople", "setWebPush", "setWorkspacePicture", "sharedInvite", "signInAiAccount", "skillMade", "startCall",
         "suspendPerson", "teamBoard", "teamBoards", "teamLosses", "teams", "unlinkCompanyAccount", "updateAgent",
         "webPush",
     ]

@@ -5141,6 +5141,7 @@ const api: Handlers = {
   purgePerson: ({ id }, ctx) => purged([people.purge(ctx.person, id)]),
   // Custom roles, what every member holds and each person's own theme live on PostgreSQL only.
   listRoutines: postgresOnly,
+  beginFormSave: postgresOnly,
   routineMade: postgresOnly,
   routineSources: postgresOnly,
   routineRuns: postgresOnly,
@@ -5180,6 +5181,7 @@ const api: Handlers = {
   setTeamManagers: postgresOnly,
   setTeamGrants: postgresOnly,
   teamLosses: postgresOnly,
+  dayWork: postgresOnly,
   teamBoards: postgresOnly,
   teamBoard: postgresOnly,
   saveTeamCard: postgresOnly,
@@ -5230,6 +5232,7 @@ const api: Handlers = {
   removeWebSearchKey: postgresOnly,
   agentComputers: postgresOnly,
   fileChange: postgresOnly,
+  messageSent: postgresOnly,
   agentsWithComputer: postgresOnly,
   agentDesk: postgresOnly,
   openDesk: postgresOnly,

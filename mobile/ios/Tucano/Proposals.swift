@@ -145,7 +145,7 @@ private func dayWords(_ date: String) -> String {
     return day.said(style)
 }
 
-private extension RoutineTimes {
+extension RoutineTimes {
     /// Every time it runs, on the server's clock, which it names.
     func words(_ zone: String) -> String {
         let days = switch on {
@@ -155,9 +155,18 @@ private extension RoutineTimes {
         case .days(let all): all.map { Spoken.shared.calendar.weekdaySymbols[$0] }.joined(separator: ", ")
         case .monthDay(let day): String(localized: "Todo dia \(day) do mês")
         case .date(let date): String(localized: "Uma vez, \(dayWords(date))")
+        case .next(let all): nextWords(all.map { Spoken.shared.calendar.weekdaySymbols[$0] })
         }
         let times = at.joined(separator: ", ")
         return String(localized: "\(days) às \(times), pelo relógio do servidor (\(zone))")
+    }
+
+    /// "Uma vez, segunda-feira ou terça-feira", and only "Uma vez" when any day will do.
+    private func nextWords(_ days: [String]) -> String {
+        guard let last = days.last, days.count < 7 else { return String(localized: "Uma vez") }
+        let first = days.dropLast().joined(separator: ", ")
+        let either = first.isEmpty ? last : String(localized: "\(first) ou \(last)")
+        return String(localized: "Uma vez, \(either)")
     }
 }
 

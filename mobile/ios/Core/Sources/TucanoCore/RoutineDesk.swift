@@ -5,20 +5,9 @@ import Foundation
     func routinesNow() async throws -> [Routine]
 }
 
-/// The way to the server of a routine being written, in one form. A new one whose answer was lost is asked for again as it
-/// was sent, and only then put right on the server's clock (`RoutineForm.moved`). (RoutineDesk.ts)
+/// One routine editor, including any correction from the phone's clock to the server's.
 @MainActor
 public final class RoutineDesk {
-    /// A new routine as it went up: asked again, it goes just as it was, whatever the list says of the server's clock by then.
-    private struct Sent {
-        let fields: RoutineFields
-        let conversationId: String
-        let clock: ServerClock
-        let routine: [String: JSON]
-        /// Its own: the server answers a second request that has it with the routine the first one made.
-        let clientId: String
-    }
-
     /// One the server has, whose time is still to be put right, by `clock`.
     private struct Made {
         let clock: ServerClock
@@ -28,50 +17,217 @@ public final class RoutineDesk {
         var given: [[String: JSON]]
     }
 
-    /// New ones sent and never answered: each may be there.
-    private var unanswered: [Sent] = []
+    public struct MissingRoutine: Error {}
+
     private var made: Made?
-    /// A change that took a model never got its answer: the routine may have it by now.
+    private var busy = false
     private var modelInDoubt = false
     private let line: any RoutineServer
-
-    public init(_ line: any RoutineServer) { self.line = line }
-
-    /// The routine is there, and only its time is still to be put right.
+    public let session: FormSession
+    public private(set) var recovered: Routine?
+    public var local: RoutineFields? {
+        if case .routine(let fields) = session.attempt?.local { return fields }
+        return nil
+    }
+    public var destination: String? { session.attempt?.destination?.conversation }
     public var saved: Bool { made != nil }
-
-    /// Throws what the server refused, or that no answer came.
-    public func save(_ form: RoutineForm, _ f: RoutineFields, in conversationId: String, _ routines: [Routine]) async throws {
-        if let made {
-            let now = try await reread(made)
-            return try await putRight(made, form.routine(f, in: conversationId, by: made.clock), over: now)
-        }
-        let sent = form.existing == nil ? sending(form, f, conversationId, routines) : nil
-        let again = sent.map { s in unanswered.contains { $0.clientId == s.clientId } } ?? false
-        let clock = sent?.clock ?? form.clock(routines)
-        let first = sent?.routine ?? form.routine(f, in: conversationId, by: clock)
-        let answer: JSON?
-        if let sent {
-            answer = try await create(sent)
-        } else {
-            answer = try await change(first, f)
-        }
-        var now: [String: JSON] = [:]
-        if case .object(let back)? = answer { now = back }
-        // Someone picked another time meanwhile, on the server's own clock: it stays.
-        if again, retimed(first["schedule"], now["schedule"]) { return }
-        guard let right = form.moved(answer, by: clock, f) else { return }
-        let mine = form.routine(f, in: conversationId, by: right)
-        let new = Made(clock: right, sent: first, given: [mine])
-        made = new
-        try await putRight(new, mine, over: now)
+    private var displayed: RoutineFields?
+    public func edited(_ fields: RoutineFields) {
+        session.update(.routine(fields), displayed: displayed)
+        displayed = fields
     }
 
-    /// The same new routine, sent and never answered, or this one, never sent. With other words it is another routine.
-    private func sending(_ form: RoutineForm, _ f: RoutineFields, _ conversationId: String, _ routines: [Routine]) -> Sent {
-        if let before = unanswered.first(where: { $0.conversationId == conversationId && tidy($0.fields) == tidy(f) }) { return before }
-        let clock = form.clock(routines)
-        return Sent(fields: f, conversationId: conversationId, clock: clock, routine: form.routine(f, in: conversationId, by: clock), clientId: UUID().uuidString)
+    public init(_ line: any RoutineServer, drafts: FormDrafts? = nil, existing: Routine? = nil, routines: [Routine] = []) {
+        self.line = line
+        let forms = drafts ?? .transient { method, params in try await line.request(method, params) }
+        session = FormSession(forms, .routine, existing?.id)
+        if let old = session.attempt, let id = old.target {
+            recovered = routines.first { $0.id == id } ?? (existing?.id == id ? existing : nil)
+            if case .routine(let f) = old.sent { modelInDoubt = !old.bound && f.model != recovered?.model }
+            restoreCorrection()
+            if old.bound, let recovered { review(recovered, for: old, shown: nil) }
+        }
+    }
+
+    /// A receipt can be the first answer that tells the server's clock. Keep the original time until Save.
+    private func restoreCorrection() {
+        guard let old = session.attempt, let offset = old.correctionOffset, let id = old.target,
+              let place = old.destination, case .routine(let fields) = old.sent else { return }
+        let original = RoutineForm(nil, start: nil, phoneOffset: place.phoneOffset)
+        let clock = ServerClock(offset: offset, savedID: id)
+        made = Made(clock: clock,
+                    sent: original.routine(fields, in: place.conversation, by: ServerClock(offset: place.offset)),
+                    given: [original.routine(fields, in: place.conversation, by: clock)])
+    }
+
+    @discardableResult
+    public func save(_ form: RoutineForm, _ f: RoutineFields, in conversationId: String, _ routines: [Routine],
+                     intent: FormIntent = .save) async throws -> Bool {
+        guard !busy, session.current else { return false }
+        busy = true
+        defer { busy = false }
+        if intent != .check { edited(f) }
+        var reviewed: Routine?
+        if let bound = session.attempt, bound.bound, intent == .save {
+            let operation = session.operation
+            let list = try await line.routinesNow()
+            guard session.owns(operation), local == f else { return false }
+            guard let latest = list.first(where: { $0.id == bound.target }) else { throw MissingRoutine() }
+            let shown = recovered ?? form.existing
+            if ["name", "prompt", "agentId", "conversationId", "enabled", "model", "schedule", "trigger"].contains(where: {
+                shown?.raw[$0] != latest.raw[$0]
+            }) {
+                recovered = latest
+                review(latest, for: bound, shown: shown)
+                return false
+            }
+            reviewed = latest
+        }
+        if let made {
+            guard intent == .save else { return false }
+            let operation = session.operation
+            let now: [String: JSON]?
+            if let reviewed { now = reviewed.raw }
+            else { now = try await reread(made) }
+            guard session.owns(operation), local == nil || local == f else { return false }
+            // A disabled routine has no next run to reveal the server's offset.
+            // Its unchanged picker value still needs the correction learned from the receipt.
+            let writing: RoutineForm
+            if let bound = session.attempt, bound.correctionOffset != nil, let place = bound.destination {
+                writing = RoutineForm(form.existing, start: nil, phoneOffset: place.phoneOffset)
+            } else { writing = form }
+            try await putRight(made, writing.routine(f, in: conversationId, by: made.clock), over: now)
+            guard session.owns(operation), local == nil || local == f else { return false }
+            session.discard()
+            return session.current
+        }
+        if let old = session.attempt, !old.bound {
+            let done = await recover(form)
+            guard session.current else { return false }
+            guard !done, session.action != .edit, intent != .check else { return done }
+            guard local == f else { return false }
+            if old.clientId != nil {
+                guard session.permitsCreation(intent), intent != .retry || old.destination?.conversation == conversationId else { return false }
+            } else { return false }
+        } else if intent == .check { return false }
+        guard session.attempt?.target == nil || session.attempt?.target == form.existing?.id else { return false }
+        let destination = RoutineDestination(conversation: conversationId, offset: form.clock(routines).offset,
+                                             phoneOffset: form.phoneOffset)
+        let changes = form.existing == nil ? nil : form.start.map { RoutineChange.changes(from: $0, to: f) }
+        let sent = try await session.stage(.routine(f), id: form.existing?.id, destination: destination, changes: changes, intent: intent)
+        guard session.pending, let place = sent.destination else { return false }
+        let operation = session.operation
+        let clock = ServerClock(offset: place.offset)
+        let writing = sent.clientId == nil ? form : RoutineForm(nil, start: nil, phoneOffset: place.phoneOffset)
+        let first = writing.routine(f, in: place.conversation, by: clock)
+        let answer: JSON?
+        do {
+            if let clientId = sent.clientId {
+                answer = try await line.request("saveRoutine", ["routine": .object(first), "clientId": .string(clientId)])
+            } else {
+                answer = try await change(first, f)
+            }
+        } catch {
+            guard session.owns(operation) else { return false }
+            if session.refusedSave(error) { throw error }
+            return await recover(form)
+        }
+        guard session.owns(operation) else { return false }
+        guard case .object(let now)? = answer, case .string(let id)? = now["id"], !id.isEmpty,
+              sent.target == nil || sent.target == id else { return await recover(form) }
+        if local != f {
+            guard let found = try? JSON.object(now).decode(Routine.self) else { return await recover(form) }
+            bind(found, sent, form)
+            return false
+        }
+        if !retimed(first["schedule"], now["schedule"]), let right = writing.moved(answer, by: clock, f) {
+            let mine = writing.routine(f, in: place.conversation, by: right)
+            let new = Made(clock: right, sent: first, given: [mine])
+            made = new
+            // A lost correction is an edit, including when the process is killed while waiting for it.
+            let corrected = RoutineDestination(conversation: place.conversation, offset: right.offset, phoneOffset: place.phoneOffset)
+            session.bindCorrection(id, corrected)
+            do { try await putRight(new, mine, over: now) }
+            catch {
+                if session.owns(operation), !refused(error) { _ = try? await reread(new) }
+                throw error
+            }
+            guard session.owns(operation), local == f else { return false }
+        }
+        session.discard()
+        return session.current
+    }
+
+    private func recover(_ form: RoutineForm) async -> Bool {
+        guard let old = session.attempt else { return false }
+        let operation = session.operation
+        let found: Routine? = await session.check { id in
+            let list = try? await self.line.routinesNow()
+            return list?.first { $0.id == id }
+        }
+        guard session.owns(operation) else { return false }
+        guard let found else { return false }
+        bind(found, old, form)
+        return session.action == .done
+    }
+
+    private func matches(_ found: Routine, _ sent: RoutineFields, _ expected: [String: JSON]) -> Bool {
+        ["name", "agentId", "conversationId", "prompt", "enabled"].allSatisfy { bare(found.raw[$0]) == bare(expected[$0]) }
+            && found.model == sent.model && !retimed(expected["schedule"], found.schedule)
+    }
+
+    // Before the first list arrives the submitted fields are the only baseline.
+    // A change to the text needs review but does not cancel a pending clock correction.
+    private func review(_ latest: Routine, for bound: FormAttempt, shown: Routine?) {
+        guard let place = bound.destination, case .routine(let sent) = bound.sent else { return }
+        let original = RoutineForm(bound.key.id == nil ? nil : latest, start: nil, phoneOffset: place.phoneOffset)
+        let expected = original.routine(sent, in: place.conversation, by: ServerClock(offset: place.offset))
+        let changed = latest.trigger != nil || retimed(shown?.schedule ?? expected["schedule"], latest.schedule)
+        let external = shown != nil || bound.conflict || !matches(latest, sent, expected)
+            || (bound.key.id == nil && latest.trigger != nil)
+        if changed { made = nil }
+        let correction = changed ? nil : bound.correctionOffset
+        if external != bound.conflict || correction != bound.correctionOffset {
+            session.resolve(id: latest.id, external: external, correctionOffset: correction)
+        }
+    }
+
+    private func bind(_ found: Routine, _ old: FormAttempt, _ form: RoutineForm) {
+        guard let place = old.destination, case .routine(let sent) = old.sent else { return }
+        let original = old.clientId == nil ? form : RoutineForm(nil, start: nil, phoneOffset: place.phoneOffset)
+        let expected = original.routine(sent, in: place.conversation, by: ServerClock(offset: place.offset))
+        let same = matches(found, sent, expected)
+        let correction = retimed(expected["schedule"], found.schedule) ? nil :
+            original.moved(.object(found.raw), by: ServerClock(offset: place.offset), sent)
+        session.resolve(id: found.id, external: !same, correctionOffset: correction?.offset)
+        if session.action == .edit {
+            recovered = found
+            restoreCorrection()
+        }
+    }
+
+    /// Rebase only the fields changed here. A new schedule, destination or model on the server stays intact.
+    public func rebased(over start: RoutineFields) -> RoutineFields {
+        guard let old = session.attempt, case .routine(let sent) = old.sent, case .routine(var f) = old.local,
+              old.bound else { return local ?? start }
+        guard recovered != nil else {
+            displayed = f
+            return f
+        }
+        let edits = old.routineChanges ?? RoutineChange.changes(from: sent, to: f)
+        if !edits.contains(.name) { f.name = start.name }
+        if !edits.contains(.prompt) { f.prompt = start.prompt }
+        if !edits.contains(.model) { f.model = start.model }
+        if !edits.contains(.enabled) { f.enabled = start.enabled }
+        if !edits.contains(.agent) { f.agentId = start.agentId }
+        if !edits.contains(.place) { f.place = start.place }
+        if !edits.contains(.once) { f.once = start.once }
+        if !session.needsClockCorrection {
+            if !edits.contains(.days) { f.days = start.days }
+            if !edits.contains(.time) { f.time = start.time }
+        }
+        displayed = f
+        return f
     }
 
     /// One the server has already. Its model is left out while it is the one the form opened with, but for that doubt.
@@ -82,20 +238,6 @@ public final class RoutineDesk {
             return try await line.request("saveRoutine", ["routine": .object(whole)])
         } catch {
             if !refused(error), whole["model"] != nil { modelInDoubt = true }
-            throw error
-        }
-    }
-
-    private func create(_ sent: Sent) async throws -> JSON? {
-        do {
-            return try await line.request("saveRoutine", ["routine": .object(sent.routine), "clientId": .string(sent.clientId)])
-        } catch {
-            if !refused(error) {
-                if !unanswered.contains(where: { $0.clientId == sent.clientId }) { unanswered.append(sent) }
-            } else if refusedAs(error, "not-found") {
-                // Made then, and deleted since: the server has said so, and the next save is of another one.
-                unanswered.removeAll { $0.clientId == sent.clientId }
-            }
             throw error
         }
     }
@@ -126,15 +268,17 @@ public final class RoutineDesk {
             routine["wasEnabled"] = routine["enabled"]
             routine["wasSchedule"] = picked ? now["schedule"] : routine["schedule"]
         }
+        let operation = session.operation
         do {
             _ = try await line.request("saveRoutine", ["routine": .object(routine)])
         } catch {
+            guard session.owns(operation) else { return }
             if !refused(error) {
                 made?.given.append(mine)
             } else if read == nil {
                 // Deleted since: the server has said so, and the next save is of another one.
                 made = nil
-                unanswered.removeAll { $0.routine == one.sent }
+                session.discard()
             }
             throw error
         }
@@ -152,12 +296,4 @@ private func retimed(_ sent: JSON?, _ now: JSON?) -> Bool {
 /// Without what the server takes off a text's ends, which changes nothing in it.
 private func bare(_ value: JSON?) -> JSON? {
     if case .string(let text)? = value { .string(text.trimmingCharacters(in: .whitespacesAndNewlines)) } else { value }
-}
-
-/// Without what the server takes off, which makes it no other routine.
-private func tidy(_ f: RoutineFields) -> RoutineFields {
-    var f = f
-    f.name = f.name.trimmingCharacters(in: .whitespacesAndNewlines)
-    f.prompt = f.prompt.trimmingCharacters(in: .whitespacesAndNewlines)
-    return f
 }

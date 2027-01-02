@@ -338,6 +338,18 @@ describe('the bridge script the server sends', () => {
     expect(page.startOver).not.toHaveBeenCalled()
   })
 
+  it('sends each call at once, with its number, while the one before it has no answer', () => {
+    const sent: unknown[] = []
+    const { port2 } = firstState()(async (_url, init) => {
+      sent.push(init)
+      return await Promise.race([])
+    })
+    for (const id of [11, 12]) {
+      port2.onmessage({ data: { id, method: 'setMemberPermissions' } })
+    }
+    expect(sent).toMatchObject([11, 12].map((id) => ({ body: JSON.stringify({ id, method: 'setMemberPermissions' }) })))
+  })
+
   it('a refused access shows its page, and does not start over', async () => {
     const page = firstState((s) => s === 401)(vi.fn(async () => ({ status: 401, ok: false })))
     page.ask(FIRST)
@@ -619,5 +631,6 @@ describe('starting the page again after a drop', () => {
     expect(web).toMatch(/addEventListener\('online', \(\) => \(reloader\.nudge\(\)/)
     // Pressed again while it waits, "Reload" asks at once instead of doing nothing.
     expect(web).toContain('reload: () => (restarting ? reloader.nudge() : restart(true))')
+    expect(web).toContain('isReloading: () => restarting')
   })
 })

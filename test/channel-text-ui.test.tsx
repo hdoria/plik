@@ -3,6 +3,7 @@
 // another page, left them meanwhile. The server here keeps the channel, and each read of it is a copy of its own.
 import { parseHTML } from "linkedom";
 import { act } from "react";
+import type { ReactNode } from "react";
 import {
   afterEach,
   beforeAll,
@@ -730,6 +731,21 @@ const changeTo = async (
   };
 };
 
+const question = (): string | null | undefined =>
+  document.querySelector('[role="dialog"]')?.getAttribute("aria-label");
+// Someone else deletes it, or takes out of it whoever is here.
+const gone = (id = "c", to?: string): void => {
+  emit({
+    id,
+    type: "conversation_removed",
+    ...(to === undefined ? {} : { for: to }),
+  });
+};
+// As the app draws a conversation: with its channel, all that is in it goes.
+const WhileThere = ({ children }: { children: ReactNode }): ReactNode =>
+  store.useStore((s) => s.conversations.some(({ id }) => id === "c")) &&
+  children;
+
 describe("the automatic wiki notice beside the field", () => {
   beforeAll(start);
   beforeEach(async () => {
@@ -929,6 +945,93 @@ describe("the automatic wiki notice beside the field", () => {
     expect(timed).not.toHaveBeenCalled();
     await click(L("ui.wiki.enable"));
     expect(document.querySelector('[role="dialog"]')).not.toBeNull();
+  });
+
+  describe("in a conversation that goes with its channel", () => {
+    beforeEach(async () => {
+      const { WikiCapture } =
+        await import("../src/renderer/src/components/WikiCapture");
+      await settle(() => {
+        root.render(
+          <>
+            <WhileThere>
+              <WikiCapture id="c" />
+            </WhileThere>
+            <Dialogs />
+          </>
+        );
+      });
+    });
+
+    it.each([
+      { to: undefined, what: "someone deletes it" },
+      { to: "ana", what: "someone takes out of it whoever is here" },
+    ])("closes what it asks, and saves nothing, as $what", async ({ to }) => {
+      await click(L("ui.wiki.enable"));
+      expect(question()).toBe(L("ui.wiki.captureQuestion", { name: "team" }));
+      await settle(() => {
+        gone("c", to);
+      });
+      expect(question()).toBeUndefined();
+      // And it can be asked again once the channel is back.
+      await settle(tell);
+      expect(waits()).toBeFalsy();
+      expect(timed).not.toHaveBeenCalled();
+      await click(L("ui.wiki.enable"));
+      expect(question()).toBe(L("ui.wiki.captureQuestion", { name: "team" }));
+    });
+
+    it("saves nothing when it is agreed to as the channel goes", async () => {
+      await click(L("ui.wiki.enable"));
+      await settle(() => {
+        const asked = questionNow();
+        if (asked === null) {
+          throw new Error("nothing was asked");
+        }
+        answerQuestion(asked, true);
+        gone();
+      });
+      expect(question()).toBeUndefined();
+      expect(timed).not.toHaveBeenCalled();
+    });
+
+    it("says nothing of a change that was on its way", async () => {
+      const { toasts } = store.getState();
+      const answers = await changeTo(true);
+      await settle(gone);
+      await answers(new RpcRejection("Not there"));
+      expect(timed).toHaveBeenCalledOnce();
+      expect(store.getState().toasts).toStrictEqual(toasts);
+    });
+
+    it("leaves what it asks open as another channel goes", async () => {
+      await settle(() => {
+        emit({
+          conversation: { ...team, id: "other", name: "other" },
+          type: "conversation",
+        });
+      });
+      await click(L("ui.wiki.enable"));
+      await settle(() => {
+        gone("other");
+      });
+      timed.mockResolvedValueOnce(undefined);
+      await click(L("ui.wiki.captureConfirm"));
+      expect(timed.mock.calls).toStrictEqual([
+        [15_000, "setWikiCapture", { conversationId: "c", on: true }],
+      ]);
+    });
+
+    it("leaves what something else asks open", async () => {
+      await click(L("ui.wiki.enable"));
+      await click(L("ui.dialogs.cancel"));
+      await settle(() => {
+        void confirmDialog({ confirm: "Go", title: "Another" });
+      });
+      await settle(gone);
+      expect(at.textContent).not.toContain(L("ui.wiki.enable"));
+      expect(question()).toBe("Another");
+    });
   });
 
   it("leaves what something else asks open as the button goes", async () => {

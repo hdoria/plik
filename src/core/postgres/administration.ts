@@ -188,7 +188,20 @@ export function changeOf<T extends string>(v: Change<T>, each: (x: unknown) => x
   return { add, remove }
 }
 const isId = (x: unknown): x is string => typeof x === 'string' && x.length > 0
+const isEmpty = (c: Change<string>): boolean => c.add.length + c.remove.length === 0
 const applied = <T extends string>(current: readonly T[], c: Change<T>): T[] => [...current.filter((x) => !c.remove.includes(x)), ...c.add.filter((x) => !current.includes(x))]
+// The call of a page that a change came in. Each click is a call of its own, sent at once, and the network may bring a
+// later one first. `call`: its number, which its page counts up with each call. `changed`: for each permission, the
+// latest call of that page that changed it. It only puts one page's calls in order, and never says who may make them.
+export interface PageCall {
+  call: number
+  changed: Map<Permission, number>
+}
+// What is left of a change once each permission that a later call of its page changed, or this same one, is out of it.
+const notOvertaken = (c: Change<Permission>, { call, changed }: PageCall): Change<Permission> => {
+  const isNewer = (p: Permission): boolean => (changed.get(p) ?? -Infinity) < call
+  return { add: c.add.filter(isNewer), remove: c.remove.filter(isNewer) }
+}
 const same = (a: readonly string[], b: readonly string[]): boolean => a.length === b.length && a.every((x) => b.includes(x))
 
 function roleName(v: unknown): string {
@@ -619,19 +632,32 @@ export class PostgresAdministration {
   }
 
   // What every member holds, changed by what is turned on and off, read under the lock: a change made meanwhile by
-  // someone else stays.
-  changeMemberPermissions(actorId: string, change: Change<Permission>, now = Date.now()): Promise<Effects> {
-    return this.change((c) => {
+  // someone else stays. So does what a later call of the same page (`from`) changed, and a change with nothing else in it
+  // is none. The call is noted before the commit, which lets in the one that waits for the lock. Should that commit fail,
+  // the page is told so, and no older click takes its place.
+  changeMemberPermissions(actorId: string, change: Change<Permission>, now = Date.now(), from?: PageCall): Promise<Effects> {
+    return this.change(async (c) => {
       const asked = changeOf(change, isPermission)
-      return this.memberPermissions(c, actorId, (was) => applied(was, asked), now)
+      const left = from === undefined ? asked : notOvertaken(asked, from)
+      const overtaken = isEmpty(left) && !isEmpty(asked)
+      const effects = await this.memberPermissions(c, actorId, (was) => (overtaken ? undefined : applied(was, left)), now)
+      for (const p of [...left.add, ...left.remove]) {
+        from?.changed.set(p, from.call)
+      }
+      return effects
     })
   }
 
-  private async memberPermissions(c: PoolClient, actorId: string, wanted: (was: Permission[]) => Permission[], now: number): Promise<Effects> {
+  // `wanted`: what they hold from now on, or nothing when there is no change to make.
+  private async memberPermissions(c: PoolClient, actorId: string, wanted: (was: Permission[]) => Permission[] | undefined, now: number): Promise<Effects> {
     const actor = await actorOf(c, actorId)
     if (actor.role !== 'owner') refuse('owner-only')
     const was = permissionList((await c.query<{ permissions: string[] }>('SELECT permissions FROM member_permissions')).rows[0]?.permissions ?? [])
-    const next = permissionList(wanted(was))
+    const chosen = wanted(was)
+    if (chosen === undefined) {
+      return NONE
+    }
+    const next = permissionList(chosen)
     if (next.some(isSensitive)) refuse('invalid', 'What every member holds never includes managing members or roles.')
     const before = await holders(c)
     await c.query('INSERT INTO member_permissions (singleton, permissions, updated_at) VALUES (true, $1, $2) ON CONFLICT (singleton) DO UPDATE SET permissions = $1, updated_at = $2', [next, now])

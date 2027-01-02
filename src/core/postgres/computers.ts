@@ -522,8 +522,8 @@ export class PostgresComputers {
       const computer = this.on(
         runner,
         line,
-        async (c) =>
-          (await mayCompute(c, who)) && (await (o.permit?.(c) ?? true)),
+        async (c, op) =>
+          (await mayCompute(c, who)) && (await (o.permit?.(c, op) ?? true)),
         { ...o, network: network ? networkFor(who) : undefined }
       );
       try {

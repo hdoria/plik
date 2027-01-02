@@ -430,6 +430,7 @@ describe("giving an agent a file of Documents", () => {
       documents: [{ current: 2, id: "id-prices.xlsx", version: 1 }],
       to: ["a1"],
     });
+    expect(sent[0]?.[11]?.there).toStrictEqual([]);
     expect(picked()).toBeUndefined();
     await types("And now?");
     await submits();

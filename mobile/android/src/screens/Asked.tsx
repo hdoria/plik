@@ -2,7 +2,9 @@ import { useEffect, useState } from 'react';
 import { Pressable, ScrollView, Text, View } from 'react-native';
 import type { Question } from '../core/Models';
 import { askedState } from '../core/Questions';
+import { useNav } from '../app/Nav';
 import { Refusal, useStore } from '../app/Store';
+import { useTab } from '../app/Tab';
 import { AgentFace, MarkdownView } from '../ui/Components';
 import { BigButton, Field, Icon, Icons, SoftButton } from '../ui/Design';
 import { t } from '../ui/L10n';
@@ -42,6 +44,8 @@ export function AskedRow({ question }: { question: Question }) {
 /** Answering a question, or closing it without an answer, right here. */
 export function AnswerSheet({ question, openConversation, onDismiss }: { question: Question; openConversation: (id: string) => void; onDismiss: () => void }) {
   const store = useStore();
+  const nav = useNav();
+  const tab = useTab();
   const T = useTheme();
   const haptic = useHapticFeedback();
   const agent = store.agent(question.agentId);
@@ -96,6 +100,12 @@ export function AnswerSheet({ question, openConversation, onDismiss }: { questio
   };
 
   const c = question.conversationId;
+  const openIt = (id: string) => {
+    onDismiss();
+    // A notice that was tapped leaves this up, over the tab it went to: the conversation opens in the tab this is of.
+    if (tab !== undefined) nav.tab = tab;
+    openConversation(id);
+  };
   return (
     <Sheet onDismiss={onDismiss} cancel={t('Fechar')}>
       <ScrollView style={{ flex: 1, alignSelf: 'stretch' }} contentContainerStyle={{ padding: 20, gap: 16 }} keyboardShouldPersistTaps="handled">
@@ -131,7 +141,7 @@ export function AnswerSheet({ question, openConversation, onDismiss }: { questio
         {problem != null ? <Text style={[body(13), { color: T.danger }]}>{problem}</Text> : null}
         {open && c != null && store.conversation(c) != null ? (
           <Pressable
-            onPress={() => { onDismiss(); openConversation(c); }}
+            onPress={() => openIt(c)}
             accessibilityRole="button"
             style={{ minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 8, alignSelf: 'flex-start' }}
           >

@@ -48,6 +48,13 @@ describe('Served', () => {
     expect(served('{"postgres":{"methods":["sendMessage"]}}').silences('a', ['a'])).toBe(false)
   })
 
+  it('reads documents only where the server says so', () => {
+    expect(served('{"postgres":{"methods":[],"readsDocuments":true}}').readsDocuments).toBe(true)
+    for (const older of ['{}', '{"postgres":null}', '{"postgres":{"methods":["sendMessage"],"historyPages":true}}', '{"postgres":{"methods":[],"readsDocuments":"true"}}']) {
+      expect([older, served(older).readsDocuments]).toEqual([older, false])
+    }
+  })
+
   it('takes a null list as no list', () => {
     expect(served('{"postgres":null}').all('send')).toBe(true)
   })

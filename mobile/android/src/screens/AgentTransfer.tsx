@@ -15,6 +15,7 @@ import { Sheet, WholeTitle } from '../ui/Scaffolds'
 import { body, useTheme } from '../ui/Theme'
 import { ComesFrom, StaysThere } from './AgentTransferOrigin'
 import { effortName } from './AgentEditor'
+import { cameIn, TakeAlong, Team, tookAlong } from './AgentTransferTeam'
 import { FormColumn, FormError, FormSection, FormSheet, FormToggle, SmallButton, rememberHaptics } from './TeamKit'
 import { shareFiles } from './WebView'
 import { youPickDocument } from './YouForms'
@@ -79,7 +80,7 @@ export function AgentExport({ agent, onDismiss }: { agent: Agent; onDismiss: () 
           <View style={{ paddingHorizontal: 20, gap: 10 }}>
             <Text style={[body(15), { color: T.text }]}>{t('Gere um arquivo para usar em outra instalação.')}</Text>
             <Text style={[body(14), { color: T.text2 }]}>{t('Vai no arquivo: nome, identificador, papel, aparência, esforço, instruções e as skills que cada um usa.')}</Text>
-            <Text style={[body(14), { color: T.text2 }]}>{t('Nunca vai: conversas, memórias, documentos, acessos, conexões, canais, rotinas e modelos de IA.')}</Text>
+            <Text style={[body(14), { color: T.text2 }]}>{t('Nunca vai: conversas, memórias, documentos, pessoas, acessos, conexões e modelos de IA.')}</Text>
           </View>
           {error !== null ? <Wrong text={error} /> : null}
           <FormSection header={t('Agentes para exportar')} footer={blocked === 'many' ? t('Um arquivo leva até %lld agentes.', AGENT_FILE.agents) : null} footerSpoken>
@@ -87,6 +88,7 @@ export function AgentExport({ agent, onDismiss }: { agent: Agent; onDismiss: () 
               <FormToggle key={a.id} title={oneLine(a.name)} checked={desk.has(a.id)} onChange={() => desk.toggle(a.id)} />
             ))}
           </FormSection>
+          <TakeAlong desk={desk} />
           <View style={{ paddingHorizontal: 16 }}>
             <BigButton title={desk.preparing ? t('Preparando o arquivo…') : t('Preparar o arquivo')} enabled={blocked === null && !desk.preparing} busy={desk.preparing} onClick={prepare} />
           </View>
@@ -114,9 +116,11 @@ function Written({ store, file, back, here }: { store: Store; file: AgentFile; b
   return (
     <FormColumn>
       <View style={{ paddingHorizontal: 20, gap: 10 }}>
-        <Text accessibilityLiveRegion="polite" style={[body(16, 'semibold'), { color: T.text }]}>{t('O arquivo tem %@ e %@.', tp('%lld agentes', file.agents.length), skills)}</Text>
+        <Text accessibilityLiveRegion="polite" style={[body(16, 'semibold'), { color: T.text }]}>{t('O arquivo tem %@ e %@.', tp('%lld agentes', file.agents.length), skills)}{file.asked ? ` ${tookAlong(file.team)}` : null}</Text>
         <Text style={[body(14), { color: T.text2 }]}>
-          {t('Releia as instruções e as skills antes de compartilhar o arquivo. Elas foram escritas por pessoas e podem ter nomes, preços ou contatos.')}
+          {file.team !== null
+            ? t('Releia as instruções, as skills, as rotinas e os canais antes de compartilhar o arquivo. Foram escritos por pessoas e podem ter nomes, preços ou contatos.')
+            : t('Releia as instruções e as skills antes de compartilhar o arquivo. Elas foram escritas por pessoas e podem ter nomes, preços ou contatos.')}
         </Text>
       </View>
       {file.findings.length > 0 ? (
@@ -132,6 +136,7 @@ function Written({ store, file, back, here }: { store: Store; file: AgentFile; b
           ))}
         </FormSection>
       ) : null}
+      {file.team !== null ? <Team team={file.team} way="out" /> : null}
       <View style={{ paddingHorizontal: 16, gap: 8 }}>
         <GroupLabel text={t('Tudo o que está no arquivo')} style={{ paddingLeft: 4 }} />
         <Quoted text={file.text} title={file.name} />
@@ -175,7 +180,7 @@ export function AgentImport({ onDismiss }: { onDismiss: () => void }) {
   useEffect(() => {
     if (done === null) return
     haptics.success()
-    store.notice = tp('%lld agentes entraram em teste.', done.length)
+    store.notice = cameIn(done.length, desk.brought)
     void open(store, done[0]?.id, tab)
     onDismiss()
   }, [done]) // eslint-disable-line react-hooks/exhaustive-deps
@@ -215,6 +220,7 @@ export function AgentImport({ onDismiss }: { onDismiss: () => void }) {
             {preview.agents.map((a) => <AgentComing key={a.handle} a={a} />)}
             {preview.skills.length > 0 ? <GroupLabel text={t('Skills')} style={{ paddingHorizontal: 20 }} /> : null}
             {preview.skills.map((s) => <SkillComing key={s.name} s={s} />)}
+            {preview.team !== null ? <Team team={preview.team} way="in" /> : null}
             {preview.left.length > 0 ? (
               <FormSection header={t('Está no arquivo e não entra')}>
                 {preview.left.map((x) => <Text key={x} style={[body(15), { color: T.text, paddingVertical: 8 }]}>{leftName(x)}</Text>)}
@@ -312,7 +318,7 @@ function SkillComing({ s }: { s: FileSkill }) {
 }
 
 /** The app's word for what follows. */
-function Label({ text, children }: { text: string; children: ReactNode }) {
+export function Label({ text, children }: { text: string; children: ReactNode }) {
   const T = useTheme()
   return (
     <View style={{ gap: 4 }}>
@@ -323,7 +329,7 @@ function Label({ text, children }: { text: string; children: ReactNode }) {
 }
 
 /** A short thing the file says, on one line, under the app's word for it. */
-function Said({ label, text }: { label: string; text: string }) {
+export function Said({ label, text }: { label: string; text: string }) {
   const T = useTheme()
   return <Label text={label}><Text style={[body(15), { color: T.text }]}>{oneLine(text)}</Text></Label>
 }

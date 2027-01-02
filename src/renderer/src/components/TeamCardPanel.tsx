@@ -134,7 +134,8 @@ export const TeamCardPanel = ({
     }
   };
   const pressed = useEffectEvent((e: KeyboardEvent): void => {
-    if (e.key === "Escape") {
+    // The Esc that gives up on a character being composed is the keyboard's.
+    if (e.key === "Escape" && !e.isComposing) {
       e.stopPropagation();
       void close();
     }

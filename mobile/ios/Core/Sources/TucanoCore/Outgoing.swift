@@ -86,11 +86,28 @@ public struct Outgoing: Sendable {
 /// Only the text goes into preferences. The client persists media separately.
 @MainActor @Observable
 public final class ChatDraft {
-    private let save: (String) -> Void
-    public var text: String { didSet { save(text) } }
+    @ObservationIgnored private var save: ((String) -> Void)?
+    public var text: String {
+        didSet {
+            if save == nil && !text.isEmpty { text = "" }
+            save?(text)
+        }
+    }
     @ObservationIgnored public var mediaChanged: (() -> Void)?
-    public var images: [(name: String, mime: String, data: Data)] = [] { didSet { files = nil; mediaChanged?() } }
-    public var docs: [(name: String, data: Data)] = [] { didSet { files = nil; mediaChanged?() } }
+    public var images: [(name: String, mime: String, data: Data)] = [] {
+        didSet {
+            if save == nil && !images.isEmpty { images = [] }
+            files = nil
+            mediaChanged?()
+        }
+    }
+    public var docs: [(name: String, data: Data)] = [] {
+        didSet {
+            if save == nil && !docs.isEmpty { docs = [] }
+            files = nil
+            mediaChanged?()
+        }
+    }
     /// The person lets the agents this message calls have these files: for one message, and never kept.
     public var leave: FileLeave? {
         get { files?.leave }
@@ -125,6 +142,31 @@ public final class ChatDraft {
     public func finishSend(accepted: Bool) {
         defer { posting = false }
         if accepted { clear() }
+    }
+
+    public var discarded: Bool { save == nil }
+
+    /// A file too large for the message needs a separate upload and a line of text with its path.
+    public func attach(_ name: String, read: @MainActor () async throws -> Data?,
+                       upload: @MainActor () async throws -> String) async rethrows {
+        guard !discarded else { return }
+        let data = try await read()
+        guard !discarded else { return }
+        if let data {
+            docs.append((name: name, data: data))
+        } else {
+            let line = try await upload()
+            guard !discarded else { return }
+            let before = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            text = (before.isEmpty ? "" : before + "\n") + line
+        }
+    }
+
+    /// A screen may still hold this draft after access ends. Ignore input and file reads that finish later.
+    public func discard() {
+        save = nil
+        mediaChanged = nil
+        clear()
     }
 
     public func clear() {
