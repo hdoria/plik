@@ -307,9 +307,9 @@ const WINDOWS: Over[] = [
       screen: "board/team/garden",
       there: '[data-card="hoe"]',
     },
+    // With nothing written in it, a press beside it closes it at once: there is nothing to save first.
     show: async () => {
       await page.locator('[data-card="hoe"]').click();
-      await page.locator(".bd-side textarea").first().fill(WRITTEN);
     },
     what: [".bd-scrim"],
     where: "the card open on a team's board, which covers the page",
