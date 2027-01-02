@@ -102,3 +102,24 @@ test('only the latest 300 messages are cached, without settings, run data or unr
   expect(box.recent()?.messages.find((m) => m.at === 1)).toBeUndefined()
   expect([...disk.values()].join('')).not.toContain('secret')
 })
+
+test('a damaged queue file does not hide the next valid message', () => {
+  const first = new Offline('one')
+  first.enqueue('chat', null, 'damaged', media)
+  first.enqueue('chat', null, 'ready', media)
+  const path = 'doc/tucano-offline/one/send-' + first.pending[0].id + '.json'
+  expect(disk.has(path)).toBe(true)
+  disk.set(path, JSON.stringify({ ...first.pending[0], docs: null }))
+  const restored = new Offline('one')
+  expect(restored.pending.map(item => item.text)).toEqual(['ready'])
+})
+
+test('a send under a different file name cannot replace the original', () => {
+  const box = new Offline('one')
+  box.enqueue('chat', 'root', 'ready', media)
+  disk.set('doc/tucano-offline/one/send-other.json', JSON.stringify({ ...box.pending[0], text: 'copy' }))
+  const restored = new Offline('one')
+  expect(restored.pending.map(item => item.text)).toEqual(['ready'])
+  restored.discard(restored.pending[0])
+  expect(new Offline('one').pending).toEqual([])
+})

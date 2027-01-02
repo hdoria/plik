@@ -13,6 +13,24 @@ export type PendingSend = MediaDraft & {
   created: number
   state: 'queued' | 'sending' | 'failed'
 }
+
+// A file may be valid JSON without being a message the queue can send or remove.
+const record = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value)
+
+const attachments = (value: unknown): value is Attachment[] =>
+  Array.isArray(value) && value.every((file: unknown) =>
+    record(file) && typeof file.name === 'string' && typeof file.mime === 'string' && typeof file.data === 'string' &&
+    typeof file.size === 'number' && (file.thumbnail === null || typeof file.thumbnail === 'string'))
+
+function savedSend(value: unknown, name: string): value is PendingSend {
+  return record(value) && typeof value.id === 'string' && value.id.length > 0 && name === 'send-' + value.id + '.json' &&
+    typeof value.conversation === 'string' && (value.thread === null || typeof value.thread === 'string') &&
+    typeof value.text === 'string' && typeof value.created === 'number' &&
+    (value.state === 'queued' || value.state === 'sending' || value.state === 'failed') &&
+    attachments(value.images) && attachments(value.docs)
+}
+
 const directory = (id: string) => new Directory(Paths.document, 'tucano-offline', id)
 export function eraseOffline(id: string) {
   const folder = directory(id)
@@ -38,7 +56,8 @@ export class Offline {
       }
       if (!file.name.startsWith('send-')) continue
       try {
-        const item: PendingSend = JSON.parse(file.textSync())
+        const item: unknown = JSON.parse(file.textSync())
+        if (!savedSend(item, file.name)) continue
         if (item.state === 'sending') item.state = 'failed'
         this.pending.push(item)
       } catch {
