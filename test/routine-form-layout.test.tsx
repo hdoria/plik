@@ -11,7 +11,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import type { State } from "../src/renderer/src/store";
 import { L, setLang } from "../src/shared/lang";
 import type { Lang } from "../src/shared/lang";
-import type { Agent, Conversation } from "../src/shared/types";
+import type { Agent, Connector, Conversation } from "../src/shared/types";
 import { closeBrowser } from "./helpers/close-browser";
 
 // Where the app's page is drawn, to be measured in the browser as it comes out.
@@ -78,6 +78,25 @@ const DM: Conversation = {
   owner: "ana",
 };
 
+// A service with long names, to be read for what is new.
+const SUPPORT: Connector = {
+  auth: "oauth",
+  id: "s1",
+  kind: "remote",
+  name: "Customer support in Linear",
+  status: "connected",
+  tools: [
+    {
+      cls: "read",
+      description: "",
+      enabled: true,
+      highRisk: false,
+      isNew: false,
+      name: "list_every_open_issue_of_the_team",
+    },
+  ],
+};
+
 const read = (path: string): Buffer =>
   readFileSync(new URL(`../${path}`, import.meta.url));
 
@@ -137,11 +156,14 @@ const press = async (button: Element): Promise<void> => {
   });
 };
 const REPEATS = '.routine-when [role="radio"]';
-// The form of a new routine, with one of the ways it repeats picked. With no time zone, on a server without PostgreSQL.
+const STARTS = '.segmented--wide [role="radio"]';
+// The form of a new routine, with one of the ways it repeats picked. With no time zone, on a server without PostgreSQL,
+// where something else than the clock can start it.
 const draw = async (
   lang: Lang,
   picked: number,
-  timeZone: string | null
+  timeZone: string | null,
+  start: number
 ): Promise<string> => {
   setLang(lang);
   setServed(
@@ -156,6 +178,7 @@ const draw = async (
   state = {
     ...now,
     agents: [LIA],
+    connectors: [SUPPORT],
     conversations: [DM],
     people: [{ about: "", id: "ana", name: "Ana", role: "owner" }],
     ready: true,
@@ -169,6 +192,9 @@ const draw = async (
   });
   await press(at.querySelector(".phead__actions .btn--primary")!);
   await press(at.querySelectorAll(REPEATS)[picked]!);
+  if (start > 0) {
+    await press(at.querySelectorAll(STARTS)[start]!);
+  }
   const { innerHTML } = at;
   await act(async () => {
     root.unmount();
@@ -179,9 +205,10 @@ const open = async (
   width: number,
   lang: Lang,
   picked: number,
-  timeZone: string | null = "UTC"
+  timeZone: string | null = "UTC",
+  start = 0
 ): Promise<void> => {
-  const drawn = await draw(lang, picked, timeZone);
+  const drawn = await draw(lang, picked, timeZone, start);
   await view.setViewportSize({ height: 860, width });
   await view.setContent(`<!doctype html><html data-skin="desktop" style='--font: "Inter Variable"; --i-display: var(--font)'>
     <style>${fonts}${css} * { animation: none !important; transition: none !important }</style>
@@ -353,7 +380,6 @@ describe.skipIf(!browser)("how a routine repeats, in its form", () => {
 
 const DAYS = ".days button";
 const WHO = '.more-box [role="radio"]';
-const STARTS = '.segmented--wide [role="radio"]';
 const ENDS = ".form-foot .btn";
 const LARGER = { content: "button { font-size: 16px !important }" };
 // The longest name of a place, which the form's end says when it doesn't run every week.
@@ -408,14 +434,14 @@ const write = async (what: string, words: string): Promise<void> => {
   }, words);
 };
 // A save that failed says why before the buttons, and the last of them may have another name.
-const fail = async (): Promise<void> => {
+const fail = async (why: string): Promise<void> => {
   await write(`${ENDS}--primary`, L("ui.formDrafts.retry"));
   await view.locator(".form-foot > .row").evaluate((row, said) => {
     const reason = document.createElement("span");
     reason.className = "field__error";
     reason.textContent = said;
     row.prepend(reason);
-  }, L("ui.rpc.changeNotConfirmed"));
+  }, why);
 };
 // How many there are on each line.
 const perLine = (things: Thing[]): number[] =>
@@ -523,7 +549,19 @@ describe.skipIf(!browser)("the rest of a routine's form on a phone", () => {
     }
   );
 
-  it.each(across([320, 340, 390, 560]))(
+  it.each(across([320, 390, 560]))(
+    "at %i, in %s, asks for one thing to a line, when something new starts it",
+    async (width, lang) => {
+      await open(width, lang, 0, null, 1);
+      const asked = await seen(".routine-form .grid2 > .field");
+      expect(asked).toHaveLength(4);
+      expect(perLine(asked)).toStrictEqual([1, 1, 1, 1]);
+      await expect(pastOf()).resolves.toStrictEqual([]);
+      await expect(sideways()).resolves.toBe(0);
+    }
+  );
+
+  it.each(across([320, 340, 390, 430, 560]))(
     "at %i, in %s, ends with buttons as wide as the form, under what it says",
     async (width, lang) => {
       await open(width, lang, 0, FAR);
@@ -540,14 +578,17 @@ describe.skipIf(!browser)("the rest of a routine's form on a phone", () => {
       expect(said!.bottom).toBeLessThan(under[0]!.top);
       await expect(fills(under)).resolves.toBeTruthy();
 
-      await fail();
+      // One that would leave room beside it for a button, and the longest.
+      await fail(L("ui.formDrafts.prepare"));
       const [reason] = await seen(".form-foot .field__error");
       const after = await seen(ENDS);
       expect(reason!.top).toBeGreaterThan(said!.bottom);
       expect(reason!.bottom).toBeLessThan(after[0]!.top);
-      expect(reason!.left).toBe(said!.left);
+      await expect(fills([reason!])).resolves.toBeTruthy();
       await expect(fills(after)).resolves.toBeTruthy();
+      await write(".form-foot .field__error", L("ui.rpc.changeNotConfirmed"));
       await expect(pastOf()).resolves.toStrictEqual([]);
+      await view.addStyleTag(LARGER);
       await expect(sideways()).resolves.toBe(0);
     }
   );
@@ -572,6 +613,9 @@ describe.skipIf(!browser)("the rest of a routine's form on a phone", () => {
       expect(perLine(ends)).toStrictEqual([2]);
       expect(said!.right).toBeLessThan(ends[0]!.left);
       expect(said!.top).toBeLessThan(ends[0]!.bottom);
+
+      await open(width, lang, 0, null);
+      expect(perLine(await seen(STARTS))).toStrictEqual([4]);
     }
   );
 });

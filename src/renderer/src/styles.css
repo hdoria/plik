@@ -6820,13 +6820,17 @@ table.csv th {
     aspect-ratio: 1;
   }
 }
-/* On a phone what the form ends with goes over its buttons, and they share the line, or take one each. */
+/* On a phone each field has a line of its own. What the form ends with goes over its buttons, and they share the line, or take one each. */
 @media (max-width: 560px) {
+  .routine-form .grid2 {
+    grid-template-columns: minmax(0, 1fr);
+  }
   .form-foot,
   .form-foot > .row {
     flex-wrap: wrap;
   }
-  .form-foot > .row {
+  .form-foot > .row,
+  .form-foot .field__error {
     flex: 1 0 100%;
   }
   .form-foot > .hint:empty {
