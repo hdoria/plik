@@ -39,8 +39,8 @@ type IsChannel = (conversationId: string) => boolean
 export class RoutineForm {
   constructor(
     readonly existing: Routine | null,
-    private readonly phoneOffset: number,
-    private readonly start: RoutineFields | null,
+    readonly phoneOffset: number,
+    readonly start: RoutineFields | null,
   ) {}
 
   /** As it opens. `routines`: any of them may tell the server's clock. */

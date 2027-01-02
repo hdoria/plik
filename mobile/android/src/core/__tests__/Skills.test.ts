@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { Store } from '../../app/Store'
 import type { Server } from '../../app/Servers'
 import { Agent, type JSON, Skill, SkillVersion, Snapshot } from '../Models'
-import { type SkillDesk, SkillForm, SkillLibrary, skillText } from '../Skills'
+import { SkillForm, SkillLibrary, skillText } from '../Skills'
 import { Event } from '../Wire'
 
 const { call, Refused } = vi.hoisted(() => ({
@@ -378,7 +378,7 @@ describe('the store', () => {
       const save = await next(1)
       apply({ type: 'people', people: [person('member')] })
       save.bring(raw(skill({ updatedAt: 12 })))
-      expect(await done).toBe(true)
+      expect(await done).toBe(false)
       expect(names()).toEqual([])
 
       store.phase = 'signedOut'
@@ -394,66 +394,36 @@ describe('the store', () => {
       expect(names()).toEqual(['other'])
     })
 
-    it('closes only with what was written while it was saving: it goes over the version just kept', async () => {
-      const desk = store.skillDesk(skill())
-      desk.edit(typed('# Mine'))
-      const done = desk.save()
-      const first = await next(1)
-      desk.edit((f) => f.with({ body: '# Mine, and more', agents: ['noor'] }))
-      first.bring(raw(skill({ body: '# Mine', updatedAt: 12 })))
-      await vi.waitFor(() => expect(sent()).toHaveLength(2))
-      expect(desk.busy).toBe(true)
-      expect(sent()[1]).toMatchObject({ skill: { id: 's', body: '# Mine, and more', agents: ['noor'] }, expectedAt: 12 })
-      asked.findLast((a) => a.method === 'saveSkill')!.bring(raw(skill({ body: '# Mine, and more', agents: ['noor'], updatedAt: 13 })))
-      expect(await done).toBe(true)
-      expect(sent()).toHaveLength(2)
-    })
-
-    it('a new skill written on while it was saving is one skill, and stays open when the rest is refused', async () => {
+    it('keeps a final keyboard edit over the saved revision until the next click', async () => {
       const desk = creating()
       const done = desk.save()
       const first = await next(1)
       desk.edit(typed('# New, and more'))
       first.bring(raw(made))
-      await vi.waitFor(() => expect(sent()).toHaveLength(2))
-      expect(sent()[1]).toMatchObject({ skill: { id: 'n', body: '# New, and more' }, expectedAt: 30 })
-      asked.findLast((a) => a.method === 'saveSkill')!.fail(new Refused(REFUSED))
-      asked.findLast((a) => a.method === 'listSkills')!.bring([...two, made].map(raw))
-      await vi.waitFor(() => expect(asked.filter((a) => a.method === 'listSkills')).toHaveLength(2))
-      asked.at(-1)!.bring([...two, made].map(raw))
       expect(await done).toBe(false)
-      expect([desk.notice?.kind, desk.form.body]).toEqual(['refused', '# New, and more'])
-    })
-
-    it('what is written while a lost answer is looked for goes too', async () => {
-      const desk = creating()
-      const done = desk.save()
-      ;(await next(1)).fail(LOST)
-      const look = await next(2)
-      desk.edit(typed('# New, and more'))
-      look.bring([...two, made].map(raw))
-      const rest = await next(3)
-      expect(rest.params).toMatchObject({ skill: { id: 'n', body: '# New, and more' }, expectedAt: 30 })
-      rest.bring(raw({ ...made, body: '# New, and more', updatedAt: 31 } as Skill))
-      expect(await done).toBe(true)
-    })
-
-    it('written on, and the answer can’t be read: it says so, and the next save looks at the server first', async () => {
-      const desk = creating()
-      const done = desk.save()
-      const first = await next(1)
-      desk.edit(typed('# New, and more'))
-      first.bring(null)
-      expect(await done).toBe(false)
-      expect([desk.notice, desk.form.body]).toEqual([{ kind: 'unsure' }, '# New, and more'])
+      expect(desk.notice?.kind).toBe('recovered')
+      expect(sent()).toHaveLength(1)
       const again = desk.save()
-      ;(await next(2)).bring([...two, made].map(raw))
-      await vi.waitFor(() => expect(asked.length).toBeGreaterThan(2))
-      if (sent().length < 2) asked.at(-1)!.bring([...two, made].map(raw))
-      await vi.waitFor(() => expect(sent()).toHaveLength(2))
-      expect(sent()[1]).toMatchObject({ skill: { id: 'n' }, expectedAt: 30 })
-      asked.findLast((a) => a.method === 'saveSkill')!.bring(raw({ ...made, body: '# New, and more', updatedAt: 31 } as Skill))
+      const edit = await next(3)
+      expect(edit.params).toMatchObject({ skill: { id: 'n', body: '# New, and more' }, expectedAt: 30 })
+      expect(edit.params).not.toHaveProperty('clientId')
+      edit.bring(raw(made.copy({ body: '# New, and more', updatedAt: 31 })))
       expect(await again).toBe(true)
+    })
+
+    it('a malformed answer waits for the list and cannot claim another identical skill', async () => {
+      const desk = creating()
+      const done = desk.save()
+      ;(await next(1)).bring(null)
+      const read = await next(2)
+      desk.edit(typed('# New, and more'))
+      expect(desk.busy).toBe(true)
+      read.bring([...two, made].map(raw))
+      expect(await done).toBe(false)
+      expect(desk.form.opened).toBeNull()
+      expect(desk.form.body).toBe('# New, and more')
+      expect(desk.choice).toBe('confirm')
+      expect(sent()).toHaveLength(1)
     })
 
     it('two taps send one', async () => {
@@ -567,11 +537,11 @@ describe('the store', () => {
       expect(desk.notice).toMatchObject({ kind: 'changed', now: p })
     })
 
-    it.each(DOUBTS)('a new skill %s, and is there, was made: the name isn’t someone else’s', async (_, lost) => {
+    it.each(DOUBTS)('a new skill %s without a receipt cannot claim a matching skill', async (_, lost) => {
       const done = creating().save()
       ;(await next(1)).fail(lost())
       ;(await next(2)).bring([...two, made].map(raw))
-      expect(await done).toBe(true)
+      expect(await done).toBe(false)
       expect(sent()).toHaveLength(1)
     })
 
@@ -608,30 +578,6 @@ describe('the store', () => {
       expect(names()).toEqual([])
     })
 
-    it('knows which skills were there before it makes one: an equal one is never gone over', async () => {
-      apply({ type: 'people', people: [person('owner')] })
-      ;(await next(1)).fail(LOST)
-      await vi.waitFor(() => expect(store.library.standing).toBe('failed'))
-      const desk = creating()
-      const blind = desk.save()
-      ;(await next(2)).fail(LOST)
-      expect(await blind).toBe(false)
-      expect([desk.notice, sent()]).toEqual([{ kind: 'lost' }, []])
-
-      const done = desk.save()
-      ;(await next(3)).bring([...two, made].map(raw)) // someone else's, just as this one is written
-      ;(await next(4)).fail(LOST)
-      ;(await next(5)).bring([...two, made].map(raw))
-      expect(await done).toBe(false)
-      desk.edit((f) => f.with({ name: 'another-name' }))
-      const again = desk.save()
-      ;(await next(6)).bring([...two, made].map(raw))
-      const create = await next(7)
-      expect(create.params).toEqual({ clientId: expect.any(String), skill: { name: 'another-name', description: 'When testing ', body: '\n# New', agents: [] } })
-      create.bring(raw(skill({ id: 'm', name: 'another-name', updatedAt: 40 })))
-      expect(await again).toBe(true)
-    })
-
     it.each(DOUBTS)('says that one %s wasn’t saved when it isn’t there', async (_, lost) => {
       const desk = store.skillDesk(skill())
       desk.edit(typed('# Mine'))
@@ -642,172 +588,28 @@ describe('the store', () => {
       expect([desk.notice, desk.form.body]).toEqual([{ kind: 'lost' }, '# Mine'])
     })
 
-    it.each(DOUBTS)('not knowing of one %s, it says so, and looks at the server before sending again', async (_, lost) => {
+    it.each(DOUBTS)('a legacy creation %s stays editable until a second creation is confirmed', async (_, lost) => {
       const desk = creating()
       const done = desk.save()
       ;(await next(1)).fail(lost())
       ;(await next(2)).fail(lost())
       expect(await done).toBe(false)
       expect(desk.notice).toEqual({ kind: 'unsure' })
-
       const blind = desk.save()
       ;(await next(3)).fail(lost())
       expect(await blind).toBe(false)
-      expect([desk.notice, sent().length]).toEqual([{ kind: 'unsure' }, 1])
-
-      const again = desk.save()
-      ;(await next(4)).bring([...two, made].map(raw))
-      expect(await again).toBe(true)
       expect(sent()).toHaveLength(1)
-    })
-
-    it('a new skill that was made and then written further is changed, not made twice', async () => {
-      const desk = creating()
-      const done = desk.save()
-      ;(await next(1)).fail(LOST)
-      ;(await next(2)).fail(LOST)
-      await done
-      desk.edit((f) => f.with({ name: 'another-name', body: '# Newer' }))
-      const again = desk.save()
-      ;(await next(3)).bring([...two, made].map(raw))
-      const change = await next(4)
-      expect(change.params).toEqual({ skill: { id: 'n', name: 'another-name', description: 'When testing ', body: '# Newer', agents: [] }, expectedAt: 30 })
-      change.bring(raw(skill({ id: 'n', name: 'another-name', updatedAt: 31 })))
+      desk.edit(typed('# Edited'))
+      const again = desk.save('another')
+      ;(await next(4)).bring([...two, made].map(raw))
+      const second = await next(5)
+      expect(second.params.clientId).not.toBe(sent()[0]!.clientId)
+      expect(second.params.skill).toMatchObject({ body: '# Edited' })
+      second.bring(raw(made.copy({ id: 'second', body: '# Edited' })))
       expect(await again).toBe(true)
     })
 
-    describe('a new skill sent again', () => {
-      const ids = () => sent().map((params) => params.clientId)
-      /** Someone else's work on it since, where the content no longer tells whose it is. */
-      const renamed = skill({ ...made, name: 'theirs', state: 'archived', updatedAt: 31 })
-
-      /** Sent, and its answer lost: the list that follows has these, and this phone doesn't know the new one in it. */
-      const lose = async (desk: SkillDesk, list: readonly Skill[] = [...two, renamed], why: Error = LOST) => {
-        const from = asked.length
-        const done = desk.save()
-        if (from > 0) (await next(from + 1)).bring(list.map(raw))
-        const at = from > 0 ? from + 2 : 1
-        ;(await next(at)).fail(why)
-        ;(await next(at + 1)).bring(list.map(raw))
-        expect(await done).toBe(false)
-        return desk
-      }
-      /** The next save, up to what it sends: before it, the desk looks at the server. */
-      const resend = async (desk: SkillDesk, list: readonly Skill[] = [...two, renamed]) => {
-        const from = asked.length
-        const done = desk.save()
-        ;(await next(from + 1)).bring(list.map(raw))
-        return { done, save: await next(from + 2) }
-      }
-
-      it.each(DOUBTS)('one %s has the same id, and what the server made then closes the form', async (_, lost) => {
-        const desk = await lose(creating(), undefined, lost())
-        expect(desk.notice).toEqual({ kind: 'lost' })
-        const { done, save } = await resend(desk)
-        expect(ids()).toEqual([expect.stringMatching(/^[\x21-\x7e]{1,100}$/), ids()[0]])
-        expect(save.params).toEqual(sent()[0])
-        save.bring(raw(renamed))
-        expect(await done).toBe(true)
-        expect(names()).toEqual(['core-tests', 'other', 'theirs'])
-      })
-
-      it('has another id with other words, and its own again with the first ones', async () => {
-        const desk = await lose(creating())
-        desk.edit(typed('# Newer'))
-        await lose(desk)
-        desk.edit((f) => f.with(news))
-        const { done, save } = await resend(desk)
-        expect(ids()[1]).not.toBe(ids()[0])
-        expect(ids()[2]).toBe(ids()[0])
-        save.bring(raw(renamed))
-        expect(await done).toBe(true)
-      })
-
-      it('keeps its id through a refusal: the doubt is still there', async () => {
-        const desk = await lose(creating())
-        const refusedOnce = await resend(desk)
-        refusedOnce.save.fail(new Refused(REFUSED))
-        ;(await next(5)).bring([...two, renamed].map(raw))
-        expect(await refusedOnce.done).toBe(false)
-        expect(desk.notice).toMatchObject({ kind: 'refused', error: { why: REFUSED } })
-        const { done, save } = await resend(desk)
-        expect(new Set(ids()).size).toBe(1)
-        save.bring(raw(renamed))
-        expect(await done).toBe(true)
-      })
-
-      it('deleted since is said, and only the next save, asked by the person, makes another', async () => {
-        const desk = await lose(creating(), two)
-        const gone = await resend(desk, two)
-        gone.save.fail(new Refused('That skill no longer exists.', 'not-found'))
-        expect(await gone.done).toBe(false)
-        expect(desk.notice).toMatchObject({ kind: 'refused', error: { why: 'That skill no longer exists.' } })
-        expect(sent()).toHaveLength(2)
-        const from = asked.length
-        const done = desk.save()
-        const save = await next(from + 1)
-        expect(ids()[2]).not.toBe(ids()[0])
-        save.bring(raw(made))
-        expect(await done).toBe(true)
-      })
-
-      it('deleted since, takes with it only its own id: other words sent and never answered keep theirs', async () => {
-        const desk = await lose(creating())
-        desk.edit(typed('# Newer'))
-        await lose(desk)
-        const gone = await resend(desk)
-        gone.save.fail(new Refused('That skill no longer exists.', 'not-found'))
-        expect(await gone.done).toBe(false)
-        // It stops there: nothing is asked or sent after it, for the first ones to take its place if they came late.
-        const from = asked.length
-        await settled()
-        expect(asked).toHaveLength(from)
-        expect(desk.notice).toMatchObject({ kind: 'refused', error: { why: 'That skill no longer exists.' } })
-        desk.edit((f) => f.with(news))
-        const { done, save } = await resend(desk)
-        expect(ids()).toEqual([ids()[0], ids()[1], ids()[1], ids()[0]])
-        expect(ids()[1]).not.toBe(ids()[0])
-        save.bring(raw(renamed))
-        expect(await done).toBe(true)
-      })
-
-      it('typed on while it was asked again, goes over what someone else changed only when this person says so', async () => {
-        const desk = await lose(creating())
-        const { done, save } = await resend(desk)
-        desk.edit(typed('# New, and more'))
-        save.bring(raw(renamed))
-        expect(await done).toBe(false)
-        expect(desk.notice).toMatchObject({ kind: 'changed', now: { id: 'n', name: 'theirs', updatedAt: 31 } })
-        ;(await next(5)).bring([...two, renamed].map(raw)) // the list every save asks for
-        await settled()
-        // Saving again without choosing is still not over theirs.
-        const from = asked.length
-        const plain = desk.save()
-        const over = await next(from + 1)
-        expect(over.params).toMatchObject({ skill: { id: 'n' }, expectedAt: 0 })
-        expect(over.params).not.toHaveProperty('clientId')
-        over.fail(new Refused(REFUSED))
-        ;(await next(from + 2)).bring([...two, renamed].map(raw))
-        expect(await plain).toBe(false)
-        expect(desk.notice).toMatchObject({ kind: 'changed', now: { updatedAt: 31 } })
-      })
-
-      it('is another one from another form, and a change to a skill has no id', async () => {
-        const first = creating().save()
-        ;(await next(1)).bring(raw(made))
-        await first
-        const second = creating().save()
-        await vi.waitFor(() => expect(sent()).toHaveLength(2))
-        expect(ids()[1]).not.toBe(ids()[0])
-        asked.findLast((a) => a.method === 'saveSkill')!.bring(raw(made))
-        await second
-        void store.skillDesk(skill()).save()
-        await vi.waitFor(() => expect(sent()).toHaveLength(3))
-        expect(sent()[2]).not.toHaveProperty('clientId')
-      })
-    })
-
-    it('an answer lost that lands late is told apart when the next one is refused', async () => {
+    it('finds an edit that arrived late before another write', async () => {
       const desk = store.skillDesk(skill())
       desk.edit(typed('# Mine'))
       const done = desk.save()
@@ -815,10 +617,9 @@ describe('the store', () => {
       ;(await next(2)).bring(two.map(raw))
       await done
       const again = desk.save()
-      ;(await next(3)).bring(two.map(raw))
-      ;(await next(4)).fail(new Refused(REFUSED)) // the first one landed meanwhile
-      ;(await next(5)).bring([raw(skill({ body: '# Mine', updatedAt: 12 }))])
+      ;(await next(3)).bring([raw(skill({ body: '# Mine', updatedAt: 12 }))])
       expect(await again).toBe(true)
+      expect(sent()).toHaveLength(1)
     })
 
     it('waits a few seconds for the list, not for as long as it takes', async () => {

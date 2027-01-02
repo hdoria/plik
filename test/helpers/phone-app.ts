@@ -185,7 +185,8 @@ export interface PhoneRoutineDesk {
     form: PhoneRoutineForm,
     fields: object,
     conversationId: string,
-    routines: readonly object[]
+    routines: readonly object[],
+    intent?: "retry"
   ) => Promise<void>;
   /** It is there, and its time is still to be put right. */
   readonly saved: boolean;
@@ -287,7 +288,7 @@ export interface PhoneSkillDesk {
   edit: (write: (form: PhoneSkillForm) => PhoneSkillForm) => void;
   form: PhoneSkillForm;
   notice: { kind: string; now?: PhoneSkill } | null;
-  save: () => Promise<boolean>;
+  save: (intent?: "retry") => Promise<boolean>;
   saveOver: () => Promise<boolean>;
 }
 

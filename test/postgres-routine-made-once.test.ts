@@ -166,13 +166,14 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         prompt: "Sum up the week",
       };
       const desk = new app.RoutineDesk(store);
-      const save = async (): Promise<void> => {
+      const save = async (intent?: "retry"): Promise<void> => {
         const list = await listed();
         await desk.save(
           form,
           fields,
           FIXTURE.general,
-          list.map((routine) => app.Routine.decode(routine))
+          list.map((routine) => app.Routine.decode(routine)),
+          intent
         );
       };
       // The next save is done there, `meanwhile` happens, and its answer never comes.
@@ -193,7 +194,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
           await meanwhile(made);
           throw Object.assign(new Error("the line fell"), { offline: true });
         };
-        await expect(save()).rejects.toThrow("the line fell");
+        await save();
       };
       return { lose, save };
     };
@@ -608,12 +609,11 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
 
     describe("from the phone's form, three hours behind the server", () => {
       it("is one, with its time put right and what was changed meanwhile kept", async () => {
-        const { lose, save } = await phoneForm();
+        const { lose } = await phoneForm();
         await lose(
           async (made) =>
             await create(mine, undefined, { ...made, name: "Mine" })
         );
-        await save();
         const now = await listed();
         expect(now).toHaveLength(1);
         expect(now[0]).toMatchObject({
@@ -624,12 +624,11 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       }, 60_000);
 
       it("is one, still off when it was turned off meanwhile", async () => {
-        const { lose, save } = await phoneForm();
+        const { lose } = await phoneForm();
         await lose(
           async (made) =>
             await create(mine, undefined, { ...made, enabled: false })
         );
-        await save();
         const now = await listed();
         expect(now).toHaveLength(1);
         expect(now[0]).toMatchObject({ enabled: false });
@@ -637,8 +636,10 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
 
       it("is said to be gone when it was deleted meanwhile, and made only when saved once more", async () => {
         const { lose, save } = await phoneForm();
-        await lose(async ({ id }) => await mine.call("removeRoutine", { id }));
-        const said = await refusal(save());
+        await expect(
+          lose(async ({ id }) => await mine.call("removeRoutine", { id }))
+        ).rejects.toThrow("the line fell");
+        const said = await refusal(save("retry"));
         expect(said.code).toBe("not-found");
         await expect(listed()).resolves.toStrictEqual([]);
         await save();
