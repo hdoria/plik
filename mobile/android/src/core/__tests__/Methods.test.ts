@@ -1200,7 +1200,7 @@ const THREADS: Record<string, [string, RegExp][]> = {
     ['Chat.swift', /\.onChange\(of: here\) \{ if !here \{ summary = false \} \}/],
   ],
   'an empty cache allows composing until sign-out or a fresh list rules out access': [
-    ['Store.swift', /func canCompose\(_ id: String\) -> Bool \{\s+guard phase != \.signedOut, !history\.gone\(id\) else \{ return false \}\s+return loaded \? conversation\(id\) != nil : visit == 0/],
+    ['Store.swift', /func canCompose\(_ id: String\) -> Bool \{\s+guard phase != \.signedOut, !history\.gone\(id\) else \{ return false \}\s+return loaded \? conversation\(id\) != nil : visit == 0\s+\}/],
     ['Store.swift', /func discardUnverifiedCache\(\) \{\s+guard !loaded else \{ return \}\s+visit \+= 1/],
   ],
   'sign-out and lost conversations cannot reopen the field or restart attachment work': [
