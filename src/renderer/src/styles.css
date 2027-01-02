@@ -12030,7 +12030,11 @@ button.rep-line__who:hover strong {
 .wk-search-btn:hover { border-color: var(--border-strong); color: var(--text); }
 .wk-search-btn kbd, .wk-palette kbd { font: 600 10.5px var(--font); color: var(--text-3); border: 1px solid var(--border); border-radius: 5px; padding: 1px 5px; background: var(--bg); }
 .wk-icon-btn { width: 30px; padding: 0; justify-content: center; }
-.wk-kinds { display: flex; gap: 2px; padding-right: 12px; margin-right: 4px; border-right: 1px solid var(--border); }
+.wk-kinds { position: relative; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 2px; }
+/* A line between them and the rest. On a line of their own it is past the edge, and isn't drawn. */
+.wk-kinds::after { content: ''; position: absolute; inset: 0 -13px 0 auto; width: 1px; background: var(--border); }
+.wk-kinds + * { margin-left: 17px; }
+.phead__actions:has(> .wk-kinds) { clip-path: inset(-100vmax -6px -100vmax -100vmax); }
 .wk-kinds button { display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 9px; border: 0; border-radius: 7px; background: none; font: 500 12.5px var(--font); color: var(--text-2); cursor: pointer; transition: opacity var(--dur-fast) var(--ease-out), background-color var(--dur-fast) var(--ease-out); }
 .wk-kinds button:hover { background: var(--hover); }
 .wk-kinds button i { width: 8px; height: 8px; border-radius: 50%; background: var(--k); }
@@ -12332,6 +12336,7 @@ button.wk-pill.is-on:not(:focus-visible) { box-shadow: 0 0 0 1.5px var(--k); }
 @media (max-width: 900px) {
   .wk-panel { left: 12px; width: auto; }
   .wk-kinds { display: none; }
+  .wk-kinds + * { margin-left: 0; }
   .wiki-editor__panes { grid-template-columns: 1fr; }
   .wk-foot > span:last-child { display: none; }
 }
@@ -13239,6 +13244,7 @@ button.wk-pill.is-on:not(:focus-visible) { box-shadow: 0 0 0 1.5px var(--k); }
 }
 .conn-actions {
   flex-wrap: wrap;
+  justify-content: inherit;
   gap: 8px;
 }
 .conn-grid {
@@ -19797,13 +19803,14 @@ button.agent-card__now:hover {
 }
 .phead__row {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 16px;
   min-height: 40px;
 }
+/* Never narrower than its longest word: with no room for that beside the actions, they go below it. */
 .phead__title {
   flex: 1;
-  min-width: 0;
   margin: 0;
   font-family: var(--i-display);
   font-size: 30px;
@@ -19811,11 +19818,14 @@ button.agent-card__now:hover {
   letter-spacing: -0.01em;
   line-height: 1.15;
 }
+/* No wider than the page, so what doesn't fit beside the rest goes to a line of its own, still at the right. */
 .phead__actions {
-  flex: none;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
+  justify-content: flex-end;
   gap: 14px;
+  margin-left: auto;
   position: relative;
   z-index: 2; /* above the window's drag strip */
   -webkit-app-region: no-drag;
@@ -19826,7 +19836,7 @@ button.agent-card__now:hover {
   font-size: 14px;
   color: var(--text-2);
 }
-/* In a hub: no title, only the actions, at the right, above the content. */
+/* In a hub: no title, only the actions, at the right, above the content, in as many lines as they take. */
 .phead--hub {
   display: flex;
   align-items: center;
@@ -19847,21 +19857,14 @@ button.agent-card__now:hover {
   .page-body {
     padding: calc(env(safe-area-inset-top) + 56px) 16px 56px;
   }
-  .phead__row {
-    flex-wrap: wrap;
-  }
   .phead__title {
     font-size: 26px;
     flex-basis: 100%;
   }
-  /* No wider than the page, so what doesn't fit beside the rest goes to a line of its own. In a hub, all of it
-     stays at the right. */
-  .phead__actions {
-    flex-shrink: 1;
-    flex-wrap: wrap;
-  }
-  .phead--hub .phead__actions {
-    justify-content: flex-end;
+  /* Under the title, where it starts. */
+  .phead__row > .phead__actions {
+    justify-content: flex-start;
+    margin-left: 0;
   }
   /* The menu's button stays over the page's top, so the tabs, and the groups of the settings, stop below it,
      and a band of the page's own color hides what scrolls by beside it. In a hub and in Leve, a page starts
