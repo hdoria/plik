@@ -215,8 +215,10 @@ export class Offline {
     const messages = Array.from(s.messages)
       .sort((a, b) => b.at - a.at)
       .slice(0, 300)
-      .map(({ id, at, conversationId, text, author, threadId, threadArchivedAt, failed, asked, noNews, filesRemoved, ranWith, deleted }: Message) => ({
+      .map(({ id, at, conversationId, text, author, threadId, threadArchivedAt, failed, asked, noNews, filesRemoved, ranWith, deleted, attachments }: Message) => ({
         id, at, conversationId, text, author, threadId, threadArchivedAt, failed, asked, noNews, filesRemoved,
+        // What each file is, never what is in it: a message that is only a photo still says so.
+        ...(attachments.length > 0 && { attachments: attachments.map((file) => ({ ...file })) }),
         ...(ranWith && { ranWith: { models: [...ranWith.models], unknown: ranWith.unknown } }),
         deletedAt: deleted ? at : null, // when doesn't matter: that it was
       }))

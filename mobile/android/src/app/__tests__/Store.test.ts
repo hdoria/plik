@@ -1562,6 +1562,86 @@ describe('the messages', () => {
     })
   })
 
+  describe('that bring their files, on a server that lists none', () => {
+    const file = (id: string, messageId: string, more: Record<string, Json> = {}): Record<string, Json> => ({ id, agentId: '', messageId, conversationId: 'c', kind: 'image', name: `${id}.png`, title: `${id}.png`, ...more })
+    const from = (id: string, files: Json[], more: Record<string, Json> = {}): Record<string, Json> => message(id, { text: '', attachments: files, ...more })
+    const every = (): string[] => store.allFiles.map((a) => a.id)
+    const of = (id: string): string[] => store.artifactsOf(id).map((a) => a.id)
+
+    test.each([
+      ['mine', { kind: 'person', id: 'me' }],
+      ["someone else's", { kind: 'person', id: 'p' }],
+      ["an agent's", { kind: 'agent', id: 'a' }],
+    ])('show them in the conversation and in every list: %s', async (_whose, author) => {
+      server.snapshot = { messages: [from('m1', [file('f1', 'm1'), file('f2', 'm1')], { author })], artifacts: [] }
+      await store.reload()
+      expect([of('m1'), every()]).toEqual([['f1', 'f2'], ['f1', 'f2']])
+      await news({ type: 'message', message: from('m2', [file('f3', 'm2')], { author, at: 2, text: 'with words' }) })
+      expect([of('m2'), every()]).toEqual([['f3'], ['f3', 'f1', 'f2']])
+    })
+
+    test('and no file twice, nor one of another message or conversation', async () => {
+      server.snapshot = {
+        messages: [from('m1', [file('f1', 'm1'), file('x', 'm9'), file('y', 'm1', { conversationId: 'else' })])],
+        artifacts: [file('f0', 'm0'), file('f1', 'm1')],
+      }
+      await store.reload()
+      expect([of('m1'), every()]).toEqual([['f1'], ['f0', 'f1']])
+      await news({ type: 'artifact', artifact: file('f1', 'm1') })
+      await news({ type: 'message', message: from('m1', [file('f1', 'm1')]) })
+      expect(every()).toEqual(['f0', 'f1'])
+    })
+
+    test('with the ones of an older page, once it comes', async () => {
+      server.answers.olderMessages = { messages: [from('old', [file('f0', 'old')], { at: 1 })], since: 0 }
+      server.snapshot = { since: { c: 10 }, messages: [from('m1', [file('f1', 'm1')], { at: 10 })], artifacts: [] }
+      await store.reload()
+      await store.loadOlder('c')
+      expect([of('old'), every()]).toEqual([['f0'], ['f1', 'f0']])
+    })
+
+    test('lose them as they are taken back, deleted for good, or taken away to make room', async () => {
+      server.snapshot = { messages: ['m1', 'm2', 'm3'].map((id) => from(id, [file(`${id}a`, id), file(`${id}b`, id)])), artifacts: [] }
+      await store.reload()
+      await news({ type: 'message_changed', message: from('m1', [file('m1b', 'm1')], { filesRemoved: 1 }) })
+      expect([of('m1'), every()]).toEqual([['m1b'], ['m1b', 'm2a', 'm2b', 'm3a', 'm3b']])
+      // At once, though the lists are told of a burst together.
+      await news({ type: 'message_changed', message: from('m2', [file('m2a', 'm2')], { deletedAt: 5 }) })
+      expect([of('m2'), every()]).toEqual([[], ['m1b', 'm3a', 'm3b']])
+      await news({ type: 'messages_removed', ids: ['m3'] })
+      expect([of('m3'), every()]).toEqual([[], ['m1b']])
+    })
+
+    test('and the list stays the same one while no file comes or goes', async () => {
+      server.snapshot = { messages: [from('m1', [file('f1', 'm1')])], artifacts: [] }
+      await store.reload()
+      const same = store.allFiles
+      await news({ type: 'message', message: message('m2') })
+      await news({ type: 'message_changed', message: message('m2', { text: 'better' }) })
+      await news({ type: 'message', message: message('m3', { author: { kind: 'agent', id: 'a' } }) })
+      expect(store.allFiles).toBe(same)
+    })
+
+    test('an older server that lists them goes on as it was, and one deleted for good leaves its list', async () => {
+      server.snapshot = { messages: [message('m1'), message('m2')], artifacts: [file('f2', 'm2'), file('f1', 'm1')] }
+      await store.reload()
+      expect([of('m1'), every()]).toEqual([['f1'], ['f2', 'f1']])
+      await news({ type: 'messages_removed', ids: ['m1'], artifacts: ['f1'] })
+      expect([of('m1'), every()]).toEqual([[], ['f2']])
+    })
+
+    // It says which files went: one that another message still shows stays, and a version that isn't shown may come back.
+    test('and there, a message that gives its place to another version keeps its files, for when it is back', async () => {
+      server.snapshot = { messages: [message('m1'), message('m2')], artifacts: [file('f2', 'm2'), file('f1', 'm1')] }
+      await store.reload()
+      await news({ type: 'messages_removed', ids: ['m2'], artifacts: [] })
+      expect(store.messageById('m2')).toBeNull()
+      expect(every()).toEqual(['f2', 'f1'])
+      await news({ type: 'message', message: message('m2') })
+      expect([of('m2'), every()]).toEqual([['f2'], ['f2', 'f1']])
+    })
+  })
+
   test("a thread's summary is replaced by a newer one only", async () => {
     await news({ type: 'message', message: message('m1', { threadSummary: { text: 'first', until: 1, at: 10 } }) })
     await news({ type: 'thread_summary', conversationId: 'c', rootId: 'm1', summary: { text: 'late', until: 1, at: 9 } })

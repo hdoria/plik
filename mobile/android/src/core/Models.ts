@@ -615,8 +615,8 @@ export class Message {
     this.ranWith = f.ranWith ?? null
     const answer = !this.deleted && this.author.kind === 'agent'
     this.result = answer ? f.result ?? null : null
-    // One that lost files keeps the ones that stayed, whoever wrote it.
-    this.attachments = answer || this.filesRemoved !== null ? (f.attachments ?? []).filter(a => a.messageId === this.id && a.conversationId === this.conversationId) : []
+    // Whoever wrote it: a person's pictures and files come on their message too.
+    this.attachments = this.deleted ? [] : (f.attachments ?? []).filter(a => a.messageId === this.id && a.conversationId === this.conversationId)
   }
 
   /** One taken back comes without words: every place that shows a message says so, in the app's language now. */
@@ -1868,7 +1868,7 @@ export class WikiHit {
 
 export type ArtifactInit = Init<Artifact, 'id' | 'name', 'called' | 'path'>
 
-/** A file an agent showed in the chat: served by the server at /artifact/<id>/<name>. */
+/** A file an agent showed in the chat, or a person sent: served by the server at /artifact/<id>/<name>. */
 export class Artifact {
   readonly id: string
   readonly agentId: string | null

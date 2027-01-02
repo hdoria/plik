@@ -75,6 +75,8 @@ test('that a refusal left empty says so, and its button brings it', async () => 
   asked[1]!.brings(PNG)
   await settled()
   expect(image()?.props).toMatchObject({ style: [{ width: 40, height: 30 }, undefined] })
+  // Only the Store keeps it, and lets it go with its message: the library would write it to the phone's disk.
+  expect(image()?.props).toMatchObject({ cachePolicy: 'none' })
   expect(spoken(all())).toEqual(['chart.png'])
 })
 
@@ -146,4 +148,21 @@ test('of another server is another picture, though it has the same path', async 
   phone.store = { ...phone.store, server: { id: 'other' }, lostPictures: new LostPictures() }
   expect(spoken(all())).toEqual(['Carregando…'])
   expect(asked).toHaveLength(2)
+})
+
+test('that came fits the room there is for it, whole', async () => {
+  kept.set(artifacts[0]!.path, { uri: 'data:', width: 2048, height: 1024 })
+  const size = (room?: number): unknown => {
+    clearScreen()
+    const pieces = onScreen(createElement(ArtifactStrip, { artifacts, room }))
+    const [style] = (pieces.find((p) => p.type === 'Image')!.props as unknown as { style: object[] }).style
+    return style
+  }
+  expect([size(), size(222), size(900)]).toEqual([{ width: 280, height: 140 }, { width: 222, height: 111 }, { width: 280, height: 140 }])
+})
+
+test.each([[undefined, 'flex-start'], [true, 'flex-end']])('stands at the side of whoever sent it: at the end %s', (atEnd, side) => {
+  kept.set(artifacts[0]!.path, { uri: 'data:', width: 40, height: 30 })
+  const sides = onScreen(createElement(ArtifactStrip, { artifacts, atEnd })).flatMap((p) => (p.props as { style?: { alignSelf?: string } }).style?.alignSelf ?? [])
+  expect(sides).toEqual([side])
 })

@@ -2,17 +2,18 @@ import SwiftUI
 import TucanoCore
 import UIKit
 
-/// What an agent showed with a reply: pictures inline, the rest as cards that open the file.
+/// What came with a message: pictures inline, the rest as cards that open the file.
 struct ArtifactStrip: View {
     let artifacts: [Artifact]
+    var side = HorizontalAlignment.leading // the end, for what whoever holds the phone sent
     @Environment(Store.self) private var store
     @State private var viewing: Artifact?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: side, spacing: 8) {
             ForEach(artifacts) { a in
                 if a.kind == "image" {
-                    RemoteImage(path: a.path, name: a.called, most: 280) { viewing = a }
+                    RemoteImage(path: a.path, name: a.called, most: 280, side: side) { viewing = a }
                         .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
                 } else {
                     Button { store.page = URL(string: a.path, relativeTo: store.server.origin.appendingPathComponent(""))?.absoluteURL } label: { card(a) }.buttonStyle(.plain)
@@ -54,6 +55,7 @@ struct RemoteImage: View {
     let path: String
     let name: String // what a screen reader says of it
     var most: CGFloat? // how wide and how tall it may be
+    var side = HorizontalAlignment.leading // where it goes in that, when it is narrower
     var open: (() -> Void)? // a tap on it, once it is there
     var onNow: ((Now) -> Void)? // told what there is of it, each time that changes
     @Environment(Store.self) private var store
@@ -67,7 +69,9 @@ struct RemoteImage: View {
     var body: some View {
         Group {
             if let image, image.of == key {
-                drawn(image.drawn).frame(maxWidth: most, maxHeight: most, alignment: .leading)
+                drawn(image.drawn)
+                    .clipShape(RoundedRectangle(cornerRadius: most == nil ? 0 : 16, style: .continuous)) // its own corners, when it is narrower
+                    .frame(maxWidth: most, maxHeight: most, alignment: Alignment(horizontal: side, vertical: .center))
             } else {
                 NoPicture(missing: missing, asked: asked, again: again)
             }
