@@ -16,6 +16,8 @@ const W = 1280
 const H = 800
 const WORLD = 1001 // an isolated world: same DOM, but the page can't see or touch our variables
 const wait = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms))
+// How long a page has to be left before its window is closed on it.
+const LEAVE_MS = 5000
 
 const KEYS: Record<string, { code: string; char?: string }> = {
   enter: { code: 'Enter', char: '\r' },
@@ -30,6 +32,9 @@ const KEYS: Record<string, { code: string; char?: string }> = {
   pagedown: { code: 'PageDown' },
   pageup: { code: 'PageUp' }
 }
+
+// Electron leaves a page that asks before it is left only when this is prevented.
+const leave = (event: Pick<Event, 'preventDefault'>): void => { event.preventDefault() }
 
 // Every `agentId` below is a lane: one profile of one agent (shared/lane.ts). Alone that is the agent's id, as
 // it always was; with several people an agent has one per person and one for the team, each with a session,
@@ -144,17 +149,29 @@ export class Browsers {
       const open = this.wins.get(agentId)
       const wc = open && !open.isDestroyed() ? open.webContents : undefined
       if (!site) return { url: wc?.getURL() ?? '', title: '' }
+      // A link just followed may be on its way there, which the address doesn't say.
+      wc?.stop()
       // A page of that site left open would write its storage back, and still show who was signed in.
       // Its own origin is cleared by name too: it may be a part of the site, or on a port of its own.
       const here = wc && onSite(wc.getURL(), site) ? new URL(wc.getURL()).origin : undefined
-      if (wc && here) await wc.loadURL('about:blank').catch(() => {})
+      if (open && wc && here) {
+        // Also when it asks before it is left: it would stay, and sign itself in again. One that doesn't go is closed with its window.
+        wc.on('will-prevent-unload', leave)
+        const left = await Promise.race([Promise.allSettled([wc.loadURL('about:blank')]), wait(LEAVE_MS)])
+        if (!open.isDestroyed()) { wc.off('will-prevent-unload', leave) }
+        if (left?.[0].status !== 'fulfilled') {
+          if (this.wins.get(agentId) === open) { this.wins.delete(agentId) }
+          open.destroy()
+          this.onShown(agentId, false)
+        }
+      }
       const ses = session.fromPartition(this.partition(agentId))
       for (const c of await ses.cookies.get({})) {
         if (!c.domain || !cookieOfSite(c.domain, site)) continue
         await ses.cookies.remove(`http${c.secure ? 's' : ''}://${c.domain.replace(/^\./, '')}${c.path ?? '/'}`, c.name).catch(() => {})
       }
       for (const origin of new Set([...siteOrigins(site), ...(here ? [here] : [])])) await ses.clearStorageData({ origin }).catch(() => {})
-      return { url: wc?.getURL() ?? '', title: '' }
+      return { url: open && !open.isDestroyed() ? open.webContents.getURL() : '', title: '' }
     }
     const win = this.win(agentId)
     const wc = win.webContents

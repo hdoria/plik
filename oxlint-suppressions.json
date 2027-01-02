@@ -5215,7 +5215,7 @@
       "count": 16
     },
     "typescript/strict-boolean-expressions": {
-      "count": 34
+      "count": 33
     },
     "typescript/strict-void-return": {
       "count": 6
@@ -16984,7 +16984,7 @@
       "count": 1
     },
     "curly": {
-      "count": 32
+      "count": 31
     },
     "default-case": {
       "count": 1
@@ -16996,7 +16996,7 @@
       "count": 2
     },
     "no-empty-function": {
-      "count": 6
+      "count": 5
     },
     "no-inline-comments": {
       "count": 10
