@@ -38,24 +38,44 @@ struct WorkSummary: View {
     var body: some View {
         let start = Calendar.current.startOfDay(for: .now).timeIntervalSince1970 * 1000
         let delivered = store.recentWork.filter { $0.at >= start && store.state(of: $0) == .done }.count
-        SideOrStack(spacing: 0, stacked: 14) {
-            metric(store.waitingCount, "Pendências", "tray.fill", Theme.actionText) { store.go(.inbox) }
-            SideOnly { Divider().frame(height: 34) }
-            metric(store.working.count, "Em curso", "waveform", Theme.text) { filter = .active }
-            SideOnly { Divider().frame(height: 34) }
-            metric(delivered, "Feitas hoje", "checkmark.circle.fill", Theme.good) { filter = .done }
-        }
-        .padding(.vertical, 14).background(Theme.panel, in: RoundedRectangle(cornerRadius: 22))
+        SummaryStrip(metrics: [
+            .init(value: String(store.waitingCount), title: "Pendências", icon: "tray.fill", tint: Theme.actionText) { store.go(.inbox) },
+            .init(value: String(store.working.count), title: "Em curso", icon: "waveform", tint: Theme.text) { filter = .active },
+            .init(value: String(delivered), title: "Feitas hoje", icon: "checkmark.circle.fill", tint: Theme.good) { filter = .done },
+        ])
         .sheet(item: $filter) { ActivityList(initial: $0) }
     }
-    private func metric(_ number: Int, _ title: LocalizedStringKey, _ icon: String, _ color: Color, _ action: @escaping () -> Void) -> some View {
-        Button(action: action) {
+}
+
+/// The numbers on the first screen, each one opening what it counts.
+struct SummaryStrip: View {
+    struct Metric {
+        let value: String
+        let title: LocalizedStringKey
+        let icon: String
+        let tint: Color
+        let open: () -> Void
+    }
+    let metrics: [Metric]
+
+    var body: some View {
+        SideOrStack(spacing: 0, stacked: 14) {
+            ForEach(metrics.indices, id: \.self) { i in
+                if i > 0 { SideOnly { Divider().frame(height: 34) } }
+                button(metrics[i])
+            }
+        }
+        .padding(.vertical, 14).background(Theme.panel, in: RoundedRectangle(cornerRadius: 22))
+    }
+
+    private func button(_ metric: Metric) -> some View {
+        Button(action: metric.open) {
             VStack(spacing: 4) {
                 HStack(spacing: 6) {
-                    Image(systemName: icon).font(.subheadline).foregroundStyle(color)
-                    Text(verbatim: String(number)).titleStyle(.count).foregroundStyle(Theme.text)
+                    Image(systemName: metric.icon).font(.subheadline).foregroundStyle(metric.tint)
+                    Text(verbatim: metric.value).titleStyle(.count).foregroundStyle(Theme.text)
                 }
-                Text(title).font(.caption.weight(.semibold)).foregroundStyle(Theme.text2).multilineTextAlignment(.center)
+                Text(metric.title).font(.caption.weight(.semibold)).foregroundStyle(Theme.text2).multilineTextAlignment(.center)
             }.frame(maxWidth: .infinity).contentShape(Rectangle())
         }.buttonStyle(.plain)
     }
@@ -82,6 +102,14 @@ struct ActivityFeed: View {
             }
             .sheet(isPresented: $showing) { ActivityList(initial: .all) }
         }
+        NextRoutine()
+    }
+}
+
+/// The next routine to run, under either list.
+struct NextRoutine: View {
+    @Environment(Store.self) private var store
+    var body: some View {
         if let r = store.upcomingRoutines.first, let next = r.nextAt {
             Button { store.go(.routines) } label: {
                 HStack {

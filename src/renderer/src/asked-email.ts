@@ -12,10 +12,26 @@ const askedKey = (personId: string): string =>
 // signed out. Signing in again opens another page, which starts without this.
 let signedOut = false;
 
+// In a browser with storage off, its name alone throws: nothing was kept.
+export const readHere = (key: string): string | null => {
+  try {
+    return localStorage.getItem(key);
+  } catch {
+    return null;
+  }
+};
+export const dropHere = (key: string): void => {
+  try {
+    localStorage.removeItem(key);
+  } catch {
+    // Nothing was kept.
+  }
+};
+
 export const askedHere = (
   personId: string
 ): { email: string | undefined; until: number } => {
-  const kept = localStorage.getItem(askedKey(personId)) ?? "";
+  const kept = readHere(askedKey(personId)) ?? "";
   const [until, email] = kept.split(" ");
   return { email, until: Number(until) };
 };
@@ -38,7 +54,7 @@ export const keepAsked = (
 };
 
 export const dropAsked = (personId: string): void => {
-  localStorage.removeItem(askedKey(personId));
+  dropHere(askedKey(personId));
 };
 
 const dropAllBut = (kept?: string): void => {

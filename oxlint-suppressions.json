@@ -24077,7 +24077,7 @@
       "count": 5
     },
     "curly": {
-      "count": 138
+      "count": 136
     },
     "import/consistent-type-specifier-style": {
       "count": 15
@@ -24090,9 +24090,6 @@
     },
     "jsx-a11y/no-static-element-interactions": {
       "count": 3
-    },
-    "no-await-in-loop": {
-      "count": 1
     },
     "no-bitwise": {
       "count": 3
@@ -24110,7 +24107,7 @@
       "count": 9
     },
     "no-sequences": {
-      "count": 24
+      "count": 23
     },
     "no-shadow": {
       "count": 3
@@ -24119,7 +24116,7 @@
       "count": 9
     },
     "no-use-before-define": {
-      "count": 14
+      "count": 13
     },
     "no-useless-computed-key": {
       "count": 2
@@ -24131,7 +24128,7 @@
       "count": 3
     },
     "prefer-named-capture-group": {
-      "count": 14
+      "count": 13
     },
     "prefer-template": {
       "count": 2
@@ -24149,7 +24146,7 @@
       "count": 2
     },
     "promise/prefer-catch": {
-      "count": 22
+      "count": 21
     },
     "react-hooks/exhaustive-deps": {
       "count": 3
@@ -24176,7 +24173,7 @@
       "count": 13
     },
     "react/set-state-in-effect": {
-      "count": 3
+      "count": 2
     },
     "react/todo": {
       "count": 1
@@ -24188,7 +24185,7 @@
       "count": 1
     },
     "require-unicode-regexp": {
-      "count": 18
+      "count": 16
     },
     "typescript/consistent-return": {
       "count": 4
@@ -24200,7 +24197,7 @@
       "count": 1
     },
     "typescript/no-confusing-void-expression": {
-      "count": 149
+      "count": 143
     },
     "typescript/no-meaningless-void-operator": {
       "count": 2
@@ -24227,10 +24224,10 @@
       "count": 6
     },
     "typescript/use-unknown-in-catch-callback-variable": {
-      "count": 17
+      "count": 15
     },
     "unicorn/catch-error-name": {
-      "count": 20
+      "count": 17
     },
     "unicorn/consistent-function-scoping": {
       "count": 6
@@ -28460,29 +28457,6 @@
       "count": 2
     },
     "typescript/strict-boolean-expressions": {
-      "count": 1
-    }
-  },
-  "src/renderer/src/composer-drafts.ts": {
-    "curly": {
-      "count": 6
-    },
-    "import/consistent-type-specifier-style": {
-      "count": 1
-    },
-    "no-empty": {
-      "count": 2
-    },
-    "no-use-before-define": {
-      "count": 1
-    },
-    "typescript/consistent-type-definitions": {
-      "count": 1
-    },
-    "typescript/no-confusing-void-expression": {
-      "count": 1
-    },
-    "typescript/no-unsafe-type-assertion": {
       "count": 1
     }
   },
@@ -38697,16 +38671,16 @@
       "count": 8
     },
     "typescript/no-unsafe-assignment": {
-      "count": 14
+      "count": 13
     },
     "typescript/no-unsafe-call": {
-      "count": 25
+      "count": 24
     },
     "typescript/no-unsafe-member-access": {
       "count": 42
     },
     "typescript/no-unsafe-return": {
-      "count": 17
+      "count": 16
     },
     "typescript/prefer-includes": {
       "count": 1
@@ -56020,7 +55994,7 @@
       "count": 1
     },
     "vitest/prefer-expect-resolves": {
-      "count": 19
+      "count": 14
     },
     "vitest/prefer-strict-equal": {
       "count": 10

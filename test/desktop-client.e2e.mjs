@@ -4,6 +4,7 @@
 // On every pull request GitHub runs it on a build in a folder of its own, named after it (test/desktop-client.test.ts).
 import assert from 'node:assert/strict'
 import { createHash, randomBytes } from 'node:crypto'
+import { once } from 'node:events'
 import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
@@ -73,6 +74,7 @@ const newCode = () => {
 
 // A wait ends as soon as what it waits for is there. A machine busy with other tests needs more than a quiet one.
 const LATE = 60_000
+const CONNECT = 'popos://desktop/connect'
 const logs = []
 const env = { ...process.env, TUCANO_DATA: data, TUCANO_LOCALE: 'en-US' }
 delete env.ELECTRON_RUN_AS_NODE
@@ -102,21 +104,39 @@ async function ready(app) {
       return { response: 0 }
     }
   })
-  const page = await app.firstWindow({ timeout: LATE })
+  // By its address, and not the first to be there: with a server saved, that server's page loads behind it, and can be first.
+  const page = await until('the connection page', () => app.windows().find((w) => w.url() === CONNECT))
   page.setDefaultTimeout(LATE)
   await page.waitForSelector('#go')
   return page
+}
+/** @type {Set<import('playwright').ElectronApplication>} */
+const closed = new Set()
+// An app that doesn't quit says so, once, instead of a test that never ends. What is left of it goes with this program.
+/** @type {(app: import('playwright').ElectronApplication) => Promise<void>} */
+const close = async (app) => {
+  if (closed.has(app)) {
+    return
+  }
+  closed.add(app)
+  const late = once(AbortSignal.timeout(LATE), 'abort').then(() => {
+    throw new Error('timed out: the app to quit')
+  })
+  await Promise.race([app.close(), late])
 }
 async function launch() {
   const app = await electron.launch({ args: [process.argv[2] ?? '.', '--use-mock-keychain', '--background'], env, timeout: LATE })
   try {
     return { app, page: await ready(app) }
   } catch (error) {
+    const open = app.windows().map((w) => w.url().slice(0, 60))
+    process.stderr.write(`open then: ${open.join(', ')}\n`)
     // Left open, it would hold the data folder.
-    await app.close().catch(() => null)
+    await close(app).catch(() => null)
     throw error
   }
 }
+/** @type {<T>(what: string, check: () => T | Promise<T>, ms?: number) => Promise<NonNullable<T>>} */
 const until = async (what, check, ms = LATE) => {
   const end = Date.now() + ms
   for (;;) {
@@ -142,7 +162,6 @@ let app
 try {
   let page
   ;({ app, page } = await launch())
-  assert.equal(page.url(), 'popos://desktop/connect')
   assert.equal(await page.textContent('h1'), `Sign in to ${product}`)
   assert.match(await page.textContent('body'), /stays in its folder, untouched/)
   assert.deepEqual(await page.evaluate(() => [typeof window.tucano, Object.keys(window.tucanoConnect).sort()]), ['undefined', ['back', 'door', 'forget', 'installUpdate', 'list', 'onChanged', 'onUpdate', 'open', 'pair', 'update']])
@@ -245,7 +264,7 @@ try {
   await page.waitForSelector('body:not(.on-server)')
   ok('still takes a pasted tucano:// link, for the same server')
 
-  await app.close()
+  await close(app)
   const again = signedIn()
   ;({ app, page } = await launch())
   await page.waitForSelector('#servers li')
@@ -279,7 +298,7 @@ try {
   assert.equal((await app.evaluate(() => globalThis.__asked)).at(-1).message, `Forget the ${product} at 127.0.0.1:${port}?`)
   ok('forgets the server: its access, its cookie and its storage, after asking, and its key there')
 
-  await app.close()
+  await close(app)
   app = undefined
   const text = logs.join('')
   for (const secret of [...keys, code]) assert.ok(!text.includes(secret), 'a secret reached the logs')
@@ -292,7 +311,9 @@ try {
   ok('leaves the old local data as it was and makes no database or workspace')
   console.log(`\n${checks.length} checks passed`)
 } finally {
-  await app?.close().catch(() => {})
+  if (app) {
+    await close(app).catch(() => {})
+  }
   await stop().catch(() => {})
   try {
     // Windows holds a file for a moment after the app that had it open is gone.
