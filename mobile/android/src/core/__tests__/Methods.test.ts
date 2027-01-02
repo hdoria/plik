@@ -40,7 +40,9 @@ const PASSED_ON: Record<string, string[]> = {
   iPhone: [
     'FormDrafts.swift: request(kind.receipt)', // The routine and skill receipts are checked below.
     'HistoryQuery.swift: ServerCall(request.method)', // Keeps the method and adds the continuation cursor.
-    'Link.swift: call(method)', 'ServerCall.swift: call(c.method)', 'ServerCall.swift: call(c.method)',
+    'Link.swift: call(method)',
+    'RoutineDesk.swift: request(method)', // Forwards the temporary draft's requests unchanged, checked below.
+    'ServerCall.swift: call(c.method)', 'ServerCall.swift: call(c.method)',
     'Store.swift: act(call.method)', // undoWikiChange supplies ServerCall.wikiUndoChange.
     'Store.swift: act(method)',
     'Store.swift: call($0)', // HistoryQuery supplies olderMessages or threadMessages via ServerCall.
@@ -127,6 +129,11 @@ const LISTED_ONLY = Object.entries({ iPhone: 'ios/Core/Sources/TucanoCore/Served
   return [app, names(list?.[1] ?? '')] as const
 })
 const onlyPostgres = new Set([...inventory.forkOnly, ...Object.values(inventory.forkOptional).flat()])
+
+it('the temporary routine editor forwards the draft method and parameters unchanged', () => {
+  const desk = readFileSync(join(mobile, 'ios/Core/Sources/TucanoCore/RoutineDesk.swift'), 'utf8')
+  expect(desk).toMatch(/drafts \?\? \.transient \{\s*method, params in\s+try await line\.request\(method, params\)\s*\}/)
+})
 
 it('the iPhone asks for a save window and each receipt only when listed', () => {
   const forms = readFileSync(join(mobile, 'ios/Core/Sources/TucanoCore/FormDrafts.swift'), 'utf8')
