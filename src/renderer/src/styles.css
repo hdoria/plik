@@ -2866,13 +2866,17 @@ p.group-start__title {
   flex: 1 1 240px;
   max-width: max-content;
 }
+/* With larger letters, or with a thread beside the channel, its name may be longer than the line. */
+.wiki-capture > .btn {
+  height: auto;
+  min-height: 28px;
+  padding-block: 3px;
+  white-space: normal;
+}
 @media (max-width: 760px) {
-  /* On the narrowest phone its longest name takes the whole line, and larger letters take two. */
+  /* On the narrowest phone the longest of its names takes the whole line. */
   .wiki-capture > .btn {
-    height: auto;
-    min-height: 28px;
-    padding: 3px 8px;
-    white-space: normal;
+    padding-inline: 8px;
   }
 }
 .work-drawer {

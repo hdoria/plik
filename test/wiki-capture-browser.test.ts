@@ -383,9 +383,11 @@ const sidesOf = async (what: Locator): Promise<Sides[]> =>
 interface Notice {
   // From the end of its longest line to the button.
   gap: number;
-  // Nothing of it goes past the sides of the field.
+  // Nothing of it goes past the sides of the field, nor the button's name out of the button.
   isInside: boolean;
   lines: number;
+  // How many lines the button's name takes.
+  named: number;
   // From its words to the field.
   room: number;
   where: "alone" | "beside" | "gone" | "under";
@@ -402,19 +404,25 @@ const whereIs = (named?: Sides, words?: Sides): Notice["where"] => {
 const noticeOver = async (around: Locator, said: string): Promise<Notice> => {
   const [field] = await sidesOf(around.locator(".composer"));
   const words = await sidesOf(around.getByText(said));
-  const named = await sidesOf(button(around));
+  const press = await sidesOf(button(around));
   const [box, ...lines] = words;
+  const [edge, ...name] = press;
   const { left, right, top } = field!;
   return {
     gap: Math.round(
-      (named[0]?.left ?? 0) - Math.max(...lines.map((line) => line.right))
+      (edge?.left ?? 0) - Math.max(...lines.map((line) => line.right))
     ),
-    isInside: [...words, ...named].every(
-      (one) => one.left > left - 0.5 && one.right < right + 0.5
-    ),
+    isInside:
+      [...words, ...press].every(
+        (one) => one.left > left - 0.1 && one.right < right + 0.1
+      ) &&
+      name.every(
+        (line) => line.top >= edge!.top && line.bottom <= edge!.bottom
+      ),
     lines: lines.length,
+    named: name.length,
     room: Math.round(top - (box?.bottom ?? 0)),
-    where: whereIs(named[0], box),
+    where: whereIs(edge, box),
   };
 };
 
@@ -426,7 +434,7 @@ describe.skipIf(!browser)("what says that an AI reads the channel", () => {
       await visit(
         ON,
         async (page) => {
-          const channel = page.locator("main .composer-wrap");
+          const channel = page.locator(".conversation .composer-wrap");
           const thread = page.locator(".side-panel--thread .composer-wrap");
           const isLaidOut = async (
             width: number,
@@ -450,18 +458,21 @@ describe.skipIf(!browser)("what says that an AI reads the channel", () => {
 
           // Turned off there is only the button, by its longest name.
           await edit(page, [{ wikiCapture: false }]);
-          await isLaidOut(390, { where: "alone" });
-          await isLaidOut(320, { where: "alone" });
+          await isLaidOut(390, { named: 1, where: "alone" });
+          await isLaidOut(320, { named: 1, where: "alone" });
 
-          // A thread beside the channel is narrow in a wide window too.
+          // A thread beside the channel is narrow in a wide window too, and leaves little to the channel in a narrower one.
           await edit(page, [{ wikiCapture: true }]);
           await page.evaluate(() => {
             location.hash = "#/c/sales/t/offer";
           });
           await isLaidOut(1200, { where: "under" }, thread);
-          await page.evaluate(() => {
-            location.hash = "#/c/sales";
-          });
+          await isLaidOut(900, { where: "under" });
+          await page
+            .getByRole("button", {
+              name: inLang(language, () => L("ui.conversation.closeTheThread")),
+            })
+            .click();
           await thread.waitFor({ state: "detached" });
 
           // Who doesn't manage reads it in as many lines, right over the field.
