@@ -4,7 +4,8 @@ import { existsSync, mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
-import type { Pool, PoolClient, QueryResult } from "pg";
+import { Pool } from "pg";
+import type { PoolClient, QueryResult } from "pg";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 
 import { searchMessages } from "../src/core/postgres/history";
@@ -13,6 +14,7 @@ import { foldText } from "../src/shared/fold-text";
 import type { MessageHit } from "../src/shared/types";
 import {
   cleanProof,
+  connection,
   defaultRevocations,
   discardRevocations,
   FIXTURE,
@@ -95,8 +97,11 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
     ): Promise<string[]> =>
       await say(Array.from({ length: count }, (_, i) => one(i)));
 
-    const search = async (id: string, q: string): Promise<MessageHit[]> =>
-      await searchMessages(pool, { id }, { q }, NOW);
+    const search = async (
+      id: string,
+      q: string,
+      from = pool
+    ): Promise<MessageHit[]> => await searchMessages(from, { id }, { q }, NOW);
 
     // The same search, telling what the database sends of the messages. `before` goes ahead of their read, and gets it.
     async function watched(
@@ -211,14 +216,26 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         const words = text.slice(from, from + 2 + random(5));
         return (WRITTEN[random(WRITTEN.length)]?.(words) ?? words).trim();
       }).filter((q) => q.length >= 2);
-      const answers = await Promise.all(
-        asked.map(async (q) => ({ found: ids(await search(owner, q)), q }))
-      );
-      expect(answers).toStrictEqual(
-        asked.map((q) => ({ found: readingAll(q), q }))
-      );
-      const some = answers.filter(({ found }) => found.length > 0);
-      expect(some.length).toBeGreaterThan(150);
+      // All at once, the last one waits for its connection longer than the installation's own pool lets it.
+      const patient = new Pool({
+        ...connection(loadProof(root)[0]!, "app"),
+        connectionTimeoutMillis: 60_000,
+      });
+      try {
+        const answers = await Promise.all(
+          asked.map(async (q) => ({
+            found: ids(await search(owner, q, patient)),
+            q,
+          }))
+        );
+        expect(answers).toStrictEqual(
+          asked.map((q) => ({ found: readingAll(q), q }))
+        );
+        const some = answers.filter(({ found }) => found.length > 0);
+        expect(some.length).toBeGreaterThan(150);
+      } finally {
+        await patient.end();
+      }
     }, 60_000);
 
     it("reads a few of the messages with a common word, none without the words, and of each only what it shows", async () => {
