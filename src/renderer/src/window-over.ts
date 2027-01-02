@@ -9,6 +9,14 @@ export const hasWindowOver = (): boolean =>
     '.modal:not(.wk-palette-back), [aria-modal="true"]'
   ) !== null;
 
+// For what leads to another screen from anywhere on the page, such as ⌘[ (App.tsx): this one would go with the window over
+// it, and with what is written there. The app's own search is no window then: what it has leads to another screen too.
+// The card open on a team's board doesn't say that it is one, and covers the page as any other.
+export const hasWindowToLose = (): boolean =>
+  document.querySelector(
+    '.modal:not(.wk-palette-back):not(.app-search), [aria-modal="true"], .bd-scrim'
+  ) !== null;
+
 // For the keys pressed alone, such as N. The bell's list, an open list of choices
 // (Select) and a menu are no windows, but they are what the person is in: behind
 // any of these, they do nothing and are left to what is there. The menu of a right

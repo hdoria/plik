@@ -878,7 +878,7 @@ function Search({ onClose, conversationId }: { onClose: () => void; conversation
     h.go()
   }
   return (
-    <div className="modal modal--top" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+    <div className="modal modal--top app-search" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
       <div className="search" role="dialog" aria-label={L('ui.dialogs.goTo')}>
         <div className="search__input">
           <Icon name={scopeId ? 'search' : 'spark'} size={16} />
