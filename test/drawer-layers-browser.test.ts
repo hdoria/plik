@@ -1,9 +1,9 @@
 // In a narrow window the sidebar is a drawer over the page, and what opens from it comes up over it, with nothing of it
-// covered. The list of the bell is drawn outside the app's element, and the menus and the windows inside it. As the app
-// fades in, that element gets a layer of its own, under all that is outside; with reduced motion it has none, and the
-// order is the one of the styles. So each is looked at with the motion and without it, as the app itself in a real
-// browser (test/fixtures/held-esc.ts). Playwright's Chromium when this machine has it, otherwise the Chrome installed;
-// with neither, skipped.
+// covered. The list of the bell is drawn outside the app's element, and the menus and the windows inside it. The fade that
+// brings the app in gives that element a layer of its own, which stays, under all that is outside. With reduced motion
+// there is no fade and no layer, and the order is the one of the styles. So each is looked at with the motion and without
+// it, as the app itself in a real browser (test/fixtures/held-esc.ts). Playwright's Chromium when this machine has it,
+// otherwise the Chrome installed; with neither, skipped.
 import { existsSync } from "node:fs";
 
 import { chromium } from "playwright";
@@ -169,37 +169,48 @@ describe.skipIf(!browser).each(MOTIONS)(
         what: WINDOW,
         which: "the question before a channel is deleted",
       },
-      {
-        opens: async (page: Page): Promise<void> => {
-          await page.locator('.sidebar [title^="New channel"]').click();
-        },
-        what: WINDOW,
-        which: "the window of a new channel",
-      },
-      {
-        opens: async (page: Page): Promise<void> => {
-          await page.locator(`.rail__item:has(+ ${BELL})`).click();
-        },
-        what: SEARCH,
-        which: "the search",
-      },
     ])("is over it: $which", async ({ opens, what }) => {
       await visit(motion, 700, async (page) => {
         await openDrawer(page);
         await opens(page);
         await expect(covered(page, what)).resolves.toStrictEqual([]);
+        await expect(page.locator(IS_OPEN).count()).resolves.toBe(1);
       });
     });
 
-    it("leaves the list of the bell whole beside the sidebar of a wider window", async () => {
+    it.each([
+      {
+        at: '.sidebar [title^="New channel"]',
+        what: WINDOW,
+        which: "the window of a new channel",
+      },
+      {
+        at: `.rail__item:has(+ ${BELL})`,
+        what: SEARCH,
+        which: "the search",
+      },
+    ])("closes it and is whole: $which", async ({ at, what }) => {
+      await visit(motion, 700, async (page) => {
+        await openDrawer(page);
+        await page.locator(at).click();
+        await expect(covered(page, what)).resolves.toStrictEqual([]);
+        await expect(page.locator(IS_OPEN).count()).resolves.toBe(0);
+      });
+    });
+
+    it("leaves the list of the bell as it was from 761 pixels on", async () => {
       await visit(motion, 761, async (page) => {
         await page.locator(BELL).click();
         await expect(covered(page, LIST)).resolves.toStrictEqual([]);
+        await expect(
+          page.locator(LIST).evaluate((list) => getComputedStyle(list).zIndex)
+        ).resolves.toBe("40");
       });
     });
   }
 );
 
+// Only with reduced motion: otherwise the list stays over all that is in the app's element, in a window of any width.
 describe.skipIf(!browser)("the search, with reduced motion,", () => {
   it.each([390, 700])(
     "comes up over the list of the bell, in %i pixels",
