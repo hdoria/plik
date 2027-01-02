@@ -193,6 +193,57 @@ test('reconnecting after sign-out requires a fresh list before composing', async
   expect(store.canCompose('c')).toBe(true)
 })
 
+test('a failed disk cleanup cannot restore a revoked copy on the next visit', async () => {
+  const confirm = lateSignOut
+  store.close()
+  const cached = new Offline('s')
+  cached.enqueue('c', null, 'queued', media)
+  cached.saveDraft('c', null, media)
+  const failure = vi.spyOn(phoneParts.Directory.prototype, 'delete').mockImplementation(() => { throw new Error('locked') })
+  try {
+    confirm?.()
+    const next = new Store(phone, 'test')
+    next.start()
+    expect(next.messages.size).toBe(0)
+    expect(next.offline.pending).toHaveLength(0)
+    expect(next.offline.draft('c', null).docs).toHaveLength(0)
+    await line.hear({ kind: 'hello', client: 'reconnected' })
+    expect(asked('sendMessage')).toHaveLength(0)
+    next.close()
+  } finally {
+    failure.mockRestore()
+  }
+  expect(new Offline('s').pending).toHaveLength(0)
+  expect(offline()).toBeNull()
+})
+
+test('opening the picker preserves the copy until a confirmed sign-out arrives', () => {
+  const confirm = lateSignOut
+  store.close()
+  expect(offline()).not.toBeNull()
+  confirm?.()
+  expect(offline()).toBeNull()
+})
+
+test('a discarded return cannot write old text or attachments before access comes back', async () => {
+  const confirm = lateSignOut
+  store.close()
+  const next = new Store(phone, 'test')
+  next.start()
+  await line.hear({ kind: 'down' })
+  expect(next.canCompose('c')).toBe(true)
+  confirm?.()
+  next.keepDraft('old text', 'c', null)
+  next.keepMedia('c', null, media)
+  expect(next.draft('c', null)).toBe('')
+  expect(written()).not.toContain('plan.txt')
+  expect(next.enqueue('c', null, 'stale send', media)).toBe(false)
+  await line.hear({ kind: 'hello', client: 'again' })
+  next.keepDraft('new text', 'c', null)
+  expect(next.draft('c', null)).toBe('new text')
+  next.close()
+})
+
 test('a late sign-out invalidates a cache reopened before access is confirmed', async () => {
   const confirm = lateSignOut
   store.close()
@@ -457,6 +508,80 @@ describe('a conversation this person lost', () => {
     void store.fetch(coming!)
     await settled()
     expect(asked).toBe(2)
+  })
+
+  describe('whose messages brought their files', () => {
+    const photo = (id: string, conversationId: string, messageId: string): Fields => ({ ...file(id, conversationId, messageId), agentId: '', kind: 'image' })
+    const every = (): string[] => store.allFiles.map((a) => a.id)
+    beforeEach(async () => {
+      state = {
+        ...state, artifacts: [],
+        messages: [message('c1', 'c', 11, { text: '', attachments: [photo('f1', 'c', 'c1')] }), message('d1', 'd', 13, { attachments: [photo('f2', 'd', 'd1')] })],
+      }
+      await store.reload()
+      expect(every()).toEqual(['f2', 'f1'])
+      return () => store.close() // with the copy it was about to write, which the tests below count
+    })
+
+    test.each([
+      ['news of it', ['f2'], () => news({ type: 'conversation_removed', id: 'c' })],
+      ['a whole state without it', ['f2'], () => { state = { ...state, conversations: [channel('d')], messages: [message('d1', 'd', 13, { attachments: [photo('f2', 'd', 'd1')] })] }; return store.reload() }],
+      ['a whole state without it, that still has its messages', ['f2'], () => { state = { ...state, conversations: [channel('d')] }; return store.reload() }],
+      ['signing out', [], () => line.hear({ kind: 'notify', title: '', body: 'signed-out', conversationId: null })],
+      ['the message taken back', ['f2'], () => news({ type: 'message_changed', message: message('c1', 'c', 11, { text: '', deletedAt: 20 }) })],
+      ['the message deleted for good', ['f2'], () => news({ type: 'messages_removed', ids: ['c1'] })],
+      ['the file taken away to make room', ['f2'], () => news({ type: 'message_changed', message: message('c1', 'c', 11, { text: '', filesRemoved: 1 }) })],
+    ])('has them in no list, nor their bytes: %s', async (_, left, go) => {
+      const others = line.call
+      let fetched = 0
+      line.call = (method, params) => (method === 'fetch' ? (fetched++, [1]) : others(method, params))
+      const [, path] = store.allFiles.map((a) => a.path)
+      await store.fetch(path!)
+      await store.fetch(path!)
+      expect(fetched).toBe(1) // kept, as it is in a conversation
+      store.pictures.put(path!, { uri: 'data:', width: 1, height: 1 })
+      // In the middle of a burst, when the screens are told a little later.
+      await news({ type: 'message', message: message('d2', 'd', 14) })
+      await go()
+      expect([every(), store.artifactsOf('c1'), store.pictures.get(path!)]).toEqual([left, [], null])
+      await store.fetch(path!)
+      await store.fetch(path!)
+      expect(fetched).toBe(3)
+    })
+
+    test('has them in no copy on the phone, and the others say what they are', async () => {
+      expect(offline()?.messages.find((m) => m.id === 'c1')?.attachments.map((a) => [a.id, a.kind, a.name])).toEqual([['f1', 'image', 'f1.pdf']])
+      await news({ type: 'conversation_removed', id: 'c' })
+      expect(written()).not.toContain('f1')
+      const again = new Store(phone, 'test')
+      expect(again.allFiles.map((a) => a.id)).toEqual(['f2'])
+      again.close()
+      await news({ type: 'message_changed', message: message('d1', 'd', 13, { text: '', deletedAt: 20 }) })
+      store.pause()
+      expect(written()).not.toContain('f2')
+    })
+
+    test('brings back none of them with an event that comes late', async () => {
+      await news({ type: 'conversation_removed', id: 'c' })
+      await news({ type: 'message', message: message('c1', 'c', 11, { attachments: [photo('f1', 'c', 'c1')] }) })
+      await news({ type: 'message_changed', message: message('c1', 'c', 11, { attachments: [photo('f1', 'c', 'c1')] }) })
+      await news({ type: 'artifact', artifact: photo('f1', 'c', 'c1') })
+      expect([every(), store.artifactsOf('c1')]).toEqual([['f2'], []])
+    })
+
+    test('keeps only so many bytes of them, the ones seen last', async () => {
+      const many = Array.from({ length: 8 }, (_, i) => photo(`p${i}`, 'd', 'd3'))
+      await news({ type: 'message', message: message('d3', 'd', 15, { attachments: many }) })
+      const fetched: string[] = []
+      const link = (store as unknown as { link: { fetch(path: string): Promise<Uint8Array> } }).link
+      link.fetch = async (path) => { fetched.push(path); return new Uint8Array(7_000_000) }
+      const paths = store.artifactsOf('d3').map((a) => a.path)
+      for (const path of paths) await store.fetch(path)
+      fetched.length = 0
+      await store.fetch(paths[7]!)
+      await store.fetch(paths[0]!)
+      expect(fetched).toEqual([paths[0]])
+    })
   })
 
   test('saves none of its files that are still open, though their bytes were kept', async () => {
@@ -1077,6 +1202,42 @@ describe('a whole state from before', () => {
   })
 })
 
+describe('the wiki’s model that wasn’t saved, with its screen left behind', () => {
+  const unsaved = { text: 'What I wrote', over: 'As it was', why: 'It is too long.', told: 'Not saved. Open it again.' }
+  const signsOut = () => line.hear({ kind: 'notify', title: '', body: 'signed-out', conversationId: null })
+
+  test('is said wherever the person is, until its screen opens and says it', async () => {
+    let drawn = 0
+    store.subscribe(() => { drawn++ })
+    store.keepWikiModel(store.modelSaves.send(unsaved.text), unsaved)
+    await settled()
+    expect([store.problem, drawn > 0]).toEqual([unsaved.told, true])
+    expect(store.openWikiModel('As it was')).toMatchObject({ text: 'What I wrote', why: unsaved.why })
+    expect(store.problem).toBeNull()
+  })
+
+  test('is not said when another save went out since, and its screen takes no other banner away', () => {
+    const first = store.modelSaves.send(unsaved.text)
+    store.keepWikiModel(store.modelSaves.send(unsaved.text), unsaved)
+    store.problem = 'Something else'
+    store.keepWikiModel(first, { ...unsaved, told: 'The one before' })
+    store.openWikiModel('As it was')
+    expect(store.problem).toBe('Something else')
+  })
+
+  test('goes when this person signs out, and what is still on its way comes to nobody', async () => {
+    store.keepWikiModel(store.modelSaves.send(unsaved.text), unsaved)
+    await signsOut()
+    expect(store.modelSaves.unsaved).toBeNull()
+    const late = store.modelSaves.send(unsaved.text)
+    store.problem = null
+    store.phase = 'live'
+    await signsOut()
+    store.keepWikiModel(late, unsaved)
+    expect([store.problem, store.modelSaves.unsaved]).toEqual([null, null])
+  })
+})
+
 describe('without managing agents any more', () => {
   const access = (manage: boolean): Json => ({ type: 'agent_access', access: { service: 'available', manage } })
 
@@ -1344,6 +1505,121 @@ describe('where this person stopped reading', () => {
     await settled()
     expect([store.places.of(thread), store.places.of(other)]).toEqual([at('c2'), at('d1')])
     expect(file('s')).not.toContain('words of')
+  })
+
+  test('a delayed disk check restores the copy before filtering and sending on reconnect', async () => {
+    store.close()
+    const saved = new Offline('s')
+    saved.saveChatPins(new Set(['c']))
+    saved.saveFavorites([['c', 'c1']])
+    saved.saveMuted(['c'])
+    saved.enqueue('c', null, 'ready', media)
+    saved.enqueue('gone', null, 'removed', media)
+    saved.enqueue('c', null, 'interrupted', media)
+    saved.setState(saved.pending[2], { state: 'sending' })
+    const locked = vi.spyOn(phoneParts.File.prototype, 'info').mockImplementation(() => { throw new Error('locked') })
+    try {
+      store = new Store(phone, 'test')
+      store.start()
+      await line.hear({ kind: 'hello', client: 'locked' })
+      expect(store.offline.pending).toHaveLength(0)
+      expect(asked('sendMessage')).toHaveLength(0)
+      leave(other, 'newer')
+      store.places.keep(store.places.visit(thread), null)
+    } finally {
+      locked.mockRestore()
+    }
+    await store.reload()
+    await settled()
+    expect(asked('sendMessage').map(p => p.text)).toEqual(['ready'])
+    expect(store.offline.pending.map(p => [p.text, p.state])).toEqual([['interrupted', 'failed']])
+    expect(store.chatPins.has('c')).toBe(true)
+    expect(store.isFavorite('c', 'c1')).toBe(true)
+    expect(store.muted).toEqual(['c'])
+    expect(store.places.of(chat)).toEqual(at('c1'))
+    expect(store.places.of(other)).toEqual(at('newer'))
+    expect(store.places.of(thread)).toBeNull()
+    store.toggleChatPin('d')
+    await store.reload()
+    expect(new Offline('s').chatPins()).toEqual(new Set(['c', 'd']))
+    expect(asked('sendMessage')).toHaveLength(1)
+  })
+
+  test.each(['event', 'snapshot'])('a send unreadable during a loss by %s cannot go automatically on rejoining', async (source) => {
+    store.close()
+    const saved = new Offline('s')
+    saved.enqueue('c', null, 'lost', media)
+    const read = phoneParts.File.prototype.textSync
+    const locked = vi.spyOn(phoneParts.File.prototype, 'textSync').mockImplementation(function (this: phoneParts.File) {
+      if (this.name.startsWith('send-')) throw new Error('locked')
+      return read.call(this)
+    })
+    try {
+      if (source === 'snapshot') state.conversations = [channel('d')]
+      await again()
+      if (source === 'event') await news({ type: 'conversation_removed', id: 'c' })
+    } finally {
+      locked.mockRestore()
+    }
+    state.conversations = [channel('c'), channel('d')]
+    await again()
+    expect(asked('sendMessage')).toHaveLength(0)
+    expect(store.offline.pending.map(item => item.state)).toEqual(['failed'])
+    store.removePending(store.offline.pending[0])
+    expect(new Offline('s').pending).toHaveLength(0)
+  })
+
+  test.each(['event', 'snapshot'])('a loss reported by %s while locked rules out an old send even after rejoining', async (source) => {
+    store.close()
+    const saved = new Offline('s')
+    saved.enqueue('c', null, 'lost', media)
+    saved.saveDraft('c', null, media)
+    const locked = vi.spyOn(phoneParts.File.prototype, 'info').mockImplementation(() => { throw new Error('locked') })
+    try {
+      store = new Store(phone, 'test')
+      store.start()
+      if (source === 'snapshot') state.conversations = [channel('d')]
+      await line.hear({ kind: 'hello', client: 'locked' })
+      if (source === 'event') {
+        await news({ type: 'conversation_removed', id: 'c' })
+        await news({ type: 'conversation', conversation: channel('c') })
+      }
+    } finally {
+      locked.mockRestore()
+    }
+    state.conversations = [channel('c'), channel('d')]
+    await store.reload()
+    await settled()
+    expect(store.conversation('c')).not.toBeNull()
+    expect(asked('sendMessage')).toHaveLength(0)
+    expect(new Offline('s').conversations().has('c')).toBe(false)
+    expect(store.places.of(chat)).toBeNull()
+  })
+
+  test('a first reading position kept while locked survives reopening after recovery', async () => {
+    store.close()
+    new Offline('s').savePlaces(null)
+    const locked = vi.spyOn(phoneParts.File.prototype, 'info').mockImplementation(() => { throw new Error('locked') })
+    try {
+      store = new Store(phone, 'test')
+      store.start()
+      await line.hear({ kind: 'hello', client: 'locked' })
+      leave(chat, 'first')
+    } finally {
+      locked.mockRestore()
+    }
+    await store.reload()
+    await again()
+    expect(store.places.of(chat)).toEqual(at('first'))
+  })
+
+  test('an ignored sign-out never writes over the new visit’s reading positions', async () => {
+    const confirm = lateSignOut
+    await again()
+    leave(chat, 'c2')
+    confirm?.()
+    await again()
+    expect(store.places.of(chat)).toEqual(at('c2'))
   })
 
   test('a late sign-out allows new reading positions only after access returns', async () => {

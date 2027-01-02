@@ -16,6 +16,7 @@ declare global {
   interface Window {
     talk?: Talk;
     tellWheel?: () => Promise<void>;
+    way?: { first: number | undefined; top: number }[];
     wheelHeard?: Promise<void>;
   }
 }
@@ -153,24 +154,34 @@ const HANDS = {
     const { x, y: half } = await middle(page);
     const steps = [-150, -100, -50, 0, 50, 100, 150].map((by) => half + by);
     const [from = 0, ...moves] = up ? steps : steps.toReversed();
-    await touch.send("Input.dispatchTouchEvent", {
-      touchPoints: [{ x, y: from }],
-      type: "touchStart",
-    });
+    // Chromium reads how fast the finger leaves, and which way, from when each touch was: when it got there, if nobody
+    // says. A busy machine sends them unevenly, and on macOS two that get there 4 ms apart, after a wait of 50 ms and
+    // before one of 34, read as a finger that turned back: the list glides up, past where it was. So each says when it
+    // was, at the same pace however late it is sent, and none is later than now. On the way down that pace is fast enough
+    // for the list to glide past where the page changes the rows it draws.
+    const pace = up ? 0.016 : 0.008;
+    let at = Date.now() / 1000 - steps.length * pace;
+    const tell = async (
+      type: "touchEnd" | "touchMove" | "touchStart",
+      touchPoints: { x: number; y: number }[]
+    ): Promise<void> => {
+      await touch.send("Input.dispatchTouchEvent", {
+        timestamp: at,
+        touchPoints,
+        type,
+      });
+      at += pace;
+    };
+    await tell("touchStart", [{ x, y: from }]);
     for (const y of moves) {
       // oxlint-disable-next-line eslint/no-await-in-loop -- one step after the other
-      await touch.send("Input.dispatchTouchEvent", {
-        touchPoints: [{ x, y }],
-        type: "touchMove",
-      });
+      await tell("touchMove", [{ x, y }]);
     }
     if (rests) {
       await wait(100);
+      at += 0.1;
     }
-    await touch.send("Input.dispatchTouchEvent", {
-      touchPoints: [],
-      type: "touchEnd",
-    });
+    await tell("touchEnd", []);
   },
   key: async (page: Page, up: boolean): Promise<void> => {
     await focusList(page);
@@ -291,6 +302,37 @@ const firstSeen = async (page: Page): Promise<number> => {
     throw new Error(`The screen shows none of the list's ${await drawn(page)}`);
   }
   return Number(row.replace("long-", ""));
+};
+// Reads the first message on the screen for whoever goes down the list from the one that is first now. It has to be
+// further down than that one, and not above where the list has been since: one message less is only the top of the screen
+// between two. If not, the error says all the way of the list: how far down it was at each scroll, and the first message.
+const goingDown = async (page: Page): Promise<() => Promise<number>> => {
+  const from = await firstSeen(page);
+  await page.locator(".messages").evaluate((list) => {
+    const way: NonNullable<Window["way"]> = [];
+    const see = (): void => {
+      const row = window.talk?.where().row;
+      way.push({
+        first: row === undefined ? row : Number(row.replace("long-", "")),
+        top: Math.round(list.scrollTop),
+      });
+    };
+    see();
+    list.addEventListener("scroll", see, { passive: true });
+    window.way = way;
+  });
+  return async () => {
+    const way = (await page.evaluate(() => window.way)) ?? [];
+    const first = await firstSeen(page);
+    const furthest = Math.max(from, ...way.map((seen) => seen.first ?? from));
+    if (first <= from || first < furthest - 1) {
+      const all = way.map((seen) => `${seen.top} (${seen.first})`).join(" to ");
+      throw new Error(
+        `The first message on the screen was ${from}, got to ${furthest} and is ${first}. The list went from ${all}`
+      );
+    }
+    return first;
+  };
 };
 // All the times the page asks by itself go by.
 const giveUp = async (page: Page): Promise<void> => {
@@ -1542,16 +1584,15 @@ describe.skipIf(!browser)("coming back to a conversation", () => {
           await refuse(page, false);
           await page.clock.fastForward(5000);
           await expect(firstSeen(page)).resolves.toBe(160);
+          const further = await goingDown(page);
           await move(page, false);
-          await expect
-            .poll(async () => await firstSeen(page))
-            .toBeGreaterThan(160);
+          await expect.poll(further).toBeGreaterThan(160);
           // A finger that leaves while it moves sends the list on, and where that ends is where the person leaves it: so
           // far down, maybe, that the list no longer has the first message of the last page.
           await stopped(page);
           const { end } = await where(page);
           expect(end).toBeGreaterThan(0);
-          const first = await firstSeen(page);
+          const first = await further();
           expect(first).toBeGreaterThan(160);
           const top = await topOf(page, `long-${first}`);
           await page.clock.fastForward(600_000);

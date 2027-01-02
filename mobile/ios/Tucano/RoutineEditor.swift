@@ -75,15 +75,9 @@ struct RoutineEditor: View {
                     }
                 }
             }
-            .discardGuard(dirty: (start != nil && fields != start) || desk?.session.pending == true, busy: busy) { desk?.session.discard() }
-            .toolbar {
-                if desk?.session.pending == true {
-                    ToolbarItem(placement: .secondaryAction) { Button("Fechar e manter rascunho") { dismiss() }.disabled(busy) }
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    SavingButton("Salvar", busy: busy, disabled: !form.canSave(fields) || desk?.session.creating == true || desk?.session.current != true, action: save)
-                }
-            }
+            .discardGuard(dirty: (start != nil && fields != start) || desk?.session.pending == true, busy: busy, webhook: webhook) { desk?.session.discard() }
+            .savesRoutine(webhook, busy: busy, disabled: !form.canSave(fields) || desk?.session.creating == true || desk?.session.current != true,
+                          keepsDraft: desk?.session.pending == true, action: save)
             .confirmationDialog("Apagar \(nameNow)?", isPresented: $deleting, titleVisibility: .visible) {
                 Button("Apagar", role: .destructive) {
                     guard !busy else { return }

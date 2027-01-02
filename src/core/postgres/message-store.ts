@@ -12,13 +12,9 @@ import { toMessage } from './opening'
 import { messageReceipts, messages, unread } from './schema'
 
 // The message `id`, where a reply to it would go.
-export async function storedMessage(c: PoolClient, id: string, onHidden?: (root: StoredMessage) => void): Promise<StoredMessage | undefined> {
+export async function storedMessage(c: PoolClient, id: string): Promise<StoredMessage | undefined> {
   const [row] = await drizzleOn(c).select({ conversationId: messages.conversationId, threadId: messages.threadId, at: messages.at, hidden: sql<boolean>`${messages.savedAnswer} IS NOT NULL` }).from(messages).where(eq(messages.id, id)).limit(1)
-  if (row?.hidden === true) {
-    onHidden?.(row)
-    return undefined
-  }
-  return row
+  return row?.hidden === true ? undefined : row
 }
 
 // The message, and one unread row for each of `unreadBy`: two statements, however many people read it. The readers

@@ -2,7 +2,7 @@ import { L } from './L'
 import { Answer, Decision } from './Questions'
 import { AgentAccess } from './AgentAccess'
 import { isChannelMention } from './AgentFiles'
-import { type Arrival, type FirstSetup, arrivalOf, firstSetupOf } from './Preferences'
+import { type Arrival, type FirstSetup, arrivalOf, firstSetupOf, readyTeamOf } from './Preferences'
 import { proposedAtOpening } from './Proposals'
 import { type AtWork, type ReplyAccess, atWorkAtOpening } from './Replies'
 import { type RunModels, decodeRunModels } from './RoutineModel'
@@ -615,8 +615,8 @@ export class Message {
     this.ranWith = f.ranWith ?? null
     const answer = !this.deleted && this.author.kind === 'agent'
     this.result = answer ? f.result ?? null : null
-    // One that lost files keeps the ones that stayed, whoever wrote it.
-    this.attachments = answer || this.filesRemoved !== null ? (f.attachments ?? []).filter(a => a.messageId === this.id && a.conversationId === this.conversationId) : []
+    // Whoever wrote it: a person's pictures and files come on their message too.
+    this.attachments = this.deleted ? [] : (f.attachments ?? []).filter(a => a.messageId === this.id && a.conversationId === this.conversationId)
   }
 
   /** One taken back comes without words: every place that shows a message says so, in the app's language now. */
@@ -1210,6 +1210,8 @@ export class Snapshot {
   readonly agentAccess: AgentAccess
   /** What the installation still lacks, for its owner. */
   readonly firstSetup: FirstSetup | null
+  /** A team of agents that came with the installation waits for this person, its owner. */
+  readonly readyTeam: boolean
   /** What receives this person, whom an invite just brought. */
   readonly arrival: Arrival | null
   /** The conversations with a proposal waiting for this person. */
@@ -1240,6 +1242,7 @@ export class Snapshot {
     this.served = f.served ?? new Served()
     this.agentAccess = f.agentAccess ?? new AgentAccess()
     this.firstSetup = f.firstSetup ?? null
+    this.readyTeam = f.readyTeam ?? false
     this.arrival = f.arrival ?? null
     this.proposedIn = f.proposedIn ?? []
     this.summaryFloor = f.summaryFloor ?? 0
@@ -1282,6 +1285,7 @@ export class Snapshot {
       served: Served.of(json),
       agentAccess,
       firstSetup: firstSetupOf(postgres),
+      readyTeam: readyTeamOf(postgres),
       arrival: arrivalOf(postgres),
       proposedIn: proposedAtOpening(at(c.o, 'postgres')),
       summaryFloor: num(at(obj(postgres), 'summaryFloor')) ?? 0,
@@ -1889,7 +1893,7 @@ export class WikiHit {
 
 export type ArtifactInit = Init<Artifact, 'id' | 'name', 'called' | 'path'>
 
-/** A file an agent showed in the chat: served by the server at /artifact/<id>/<name>. */
+/** A file an agent showed in the chat, or a person sent: served by the server at /artifact/<id>/<name>. */
 export class Artifact {
   readonly id: string
   readonly agentId: string | null

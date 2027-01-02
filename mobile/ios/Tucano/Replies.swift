@@ -7,6 +7,9 @@ import TucanoCore
 
 private extension Store {
     func name(of reply: AgentReply) -> String { agent(reply.agentId)?.name ?? String(localized: "O agente") }
+
+    /// Who didn't answer: the agent, or the AI while it chose one.
+    func who(_ reply: AgentReply) -> String { reply.choosing ? String(localized: "A IA que escolhe quem responde") : name(of: reply) }
 }
 
 /// The words so far: only this redraws as they arrive.
@@ -246,6 +249,9 @@ struct ReplyAttempts: View {
     var body: some View {
         let over = store.replyOver(conversationId, thread: thread)
         let lines = away.left(of: store.replyAttempts(conversationId, thread: thread) + [over].compactMap { $0 })
+        let out = away.left(out: store.leadOut(conversationId, thread: thread))
+        let why = out.flatMap(outText)
+        let standsOn = lines.map(\.id) + (out.map { [$0.outAbout] } ?? [])
         VStack(spacing: 8) {
             ForEach(lines) { reply in
                 HStack(spacing: 8) {
@@ -257,24 +263,21 @@ struct ReplyAttempts: View {
                     } else {
                         ReplyPill(title: "Tentar de novo", icon: "arrow.clockwise", fill: Theme.accentSoft, text: Theme.actionText) { trying = reply }
                     }
-                    Button { dismiss(reply) } label: {
-                        Image(systemName: "xmark").fixedSymbol(13, .semibold).foregroundStyle(Theme.text3).frame(width: 44, height: 44).contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain).accessibilityLabel("Dispensar")
+                    LineClose { dismiss { $0.put(reply.id) } }
                 }
-                .padding(.leading, 14).padding(.vertical, 6)
-                .background(Theme.panel, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-                .padding(.horizontal, 12)
+                .overField()
             }
+            if let out, let why { LeadOut(why: why) { dismiss { $0.put(out: out) } } }
         }
         // With one gone another takes its place at once, and a second quick tap would put it away unread.
-        .stands($standing, among: lines.map(\.id).joined(separator: ","))
+        .stands($standing, among: standsOn.joined(separator: ","))
+        .announces(why)
         .sheet(item: $trying) { AttemptSheet(reply: $0) }
     }
 
-    private func dismiss(_ reply: AgentReply) {
+    private func dismiss(_ put: (inout PutAway) -> Void) {
         guard standing.takes(store) else { return }
-        away.put(reply.id)
+        put(&away)
     }
 
     private func text(_ reply: AgentReply, over: Bool) -> String {
@@ -282,20 +285,85 @@ struct ReplyAttempts: View {
         if reply.refusal == .access { return String(localized: "A resposta de \(store.name(of: reply)) foi cancelada porque o acesso ou as informações consultadas mudaram.") }
         if reply.attempt == .goOn { return String(localized: "A resposta de \(store.name(of: reply)) ficou incompleta.") }
         if reply.status == "cancelled" { return reply.choosing ? String(localized: "Você interrompeu a escolha de quem responde.") : String(localized: "Você interrompeu a resposta de \(store.name(of: reply)).") }
-        if let spent = reply.spent { return spentText(reply, spent) }
-        if reply.choosing && reply.lasting { return String(localized: "\(String(localized: "A IA que escolhe quem responde")) não conseguiu responder.") }
+        if let spent = reply.spent { return spentText(spent, store.who(reply)) }
+        if reply.choosing && reply.lasting { return String(localized: "\(store.who(reply)) não conseguiu responder.") }
         if reply.choosing && over { return String(localized: "Não deu para escolher quem responde. Marque um agente com @.") }
         return reply.choosing ? String(localized: "Não deu para escolher quem responde. Marque um agente com @ ou tente de novo.") : String(localized: "\(store.name(of: reply)) não conseguiu responder.")
     }
 
+    /// Why messages that mention no one go unanswered in this channel, and where that is chosen. These apps don't choose it
+    /// yet: the page does.
+    private func outText(_ reply: AgentReply) -> String? {
+        reply.out.map { outReason($0, store.who(reply)) + " " + String(localized: "Ninguém é avisado quando isso acontece com uma mensagem sem @. Quem responde a essas mensagens se escolhe nas configurações do canal, pelo navegador.") }
+    }
+
+    /// The page's words (LeadOut.tsx), to whoever chooses who answers in the channel and not to who asked.
+    private func outReason(_ out: AgentReply.Out, _ name: String) -> String {
+        switch out {
+        case .noService: String(localized: "\(name) não conseguiu responder: este servidor não tem serviço de IA.")
+        case .rejected: String(localized: "\(name) não conseguiu responder: o serviço de IA recusou o pedido. Peça para quem cuida do servidor verificar.")
+        case .provider: String(localized: "\(name) não conseguiu responder: o provedor de IA não está conectado ou a chave precisa de atenção. Peça a um administrador para conferir.")
+        case .signedOut: String(localized: "\(name) não respondeu: a assinatura que usa precisa que alguém entre de novo.")
+        case .planLimit: String(localized: "\(name) não respondeu: a assinatura que usa chegou ao limite do plano.")
+        case .program: String(localized: "\(name) não respondeu: o programa da assinatura que usa não consegue rodar neste servidor.")
+        case .managed: String(localized: "\(name) não respondeu: o workspace da assinatura que usa impõe configurações próprias, e por isso ela não pode ser usada aqui.")
+        case .personal: String(localized: "\(name) não respondeu a alguém daqui: a assinatura que usa não atende todo mundo.")
+        case .model: String(localized: "\(name) não conseguiu responder: o modelo escolhido para esta rotina não está disponível agora.")
+        case .limit(let spent): spentText(spent, name)
+        }
+    }
+
     /// The month's limit on AI use had no room for it: whose it was.
-    private func spentText(_ reply: AgentReply, _ spent: AgentReply.Spent) -> String {
-        let name = reply.choosing ? String(localized: "A IA que escolhe quem responde") : store.name(of: reply)
-        return switch spent {
+    private func spentText(_ spent: AgentReply.Spent, _ name: String) -> String {
+        switch spent {
         case .agent: String(localized: "\(name) não respondeu: o limite de IA dele no mês não tem mais espaço para isso.")
         case .person: String(localized: "\(name) não respondeu: o seu limite de IA no mês não tem mais espaço para isso.")
         case .installation: String(localized: "\(name) não respondeu: o limite de IA deste mês não tem mais espaço para isso.")
         }
+    }
+}
+
+/// The ✕ of a line over the field.
+private struct LineClose: View {
+    let close: () -> Void
+
+    var body: some View {
+        Button(action: close) {
+            Image(systemName: "xmark").fixedSymbol(13, .semibold).foregroundStyle(Theme.text3).frame(width: 44, height: 44).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain).accessibilityLabel("Dispensar")
+    }
+}
+
+private extension View {
+    /// A line over the field: what it says, and its buttons beside it.
+    func overField() -> some View {
+        padding(.leading, 14).padding(.vertical, 6)
+            .background(Theme.panel, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .padding(.horizontal, 12)
+    }
+}
+
+/// What `outText` says, with nothing to try again.
+private struct LeadOut: View {
+    let why: String
+    let close: () -> Void
+    @State private var height: CGFloat = 0
+
+    var body: some View {
+        HStack(spacing: 8) {
+            // With larger letters it scrolls: the field and the last messages stay on screen.
+            ScrollView {
+                Text(why).textStyle(.detail).foregroundStyle(Theme.text2)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0 }
+            }
+            .scrollBounceBehavior(.basedOnSize)
+            .frame(height: min(height, 140))
+            LineClose(close: close)
+        }
+        .overField()
     }
 }
 

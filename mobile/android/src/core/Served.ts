@@ -6,7 +6,7 @@ import { type JSON, arr, at, obj, str } from './Models'
  */
 const LISTED_ONLY: ReadonlySet<string> = new Set([
   'addRunner', 'agentComputers', 'agentDesk', 'agentMemories', 'agentReplies', 'agentsWithComputer', 'aiAccountSignIn',
-  'aiLimitOf', 'aiOptions', 'aiSettings', 'arrival', 'askMyEmail', 'attachmentRoom', 'beginFormSave', 'cancelAgentReply', 'cancelAiAccount', 'changeDesk', 'channelSummary',
+  'aiLimitOf', 'aiOptions', 'aiSettings', 'arrival', 'askMyEmail', 'attachmentRoom', 'beginFormSave', 'bringReadyTeam', 'cancelAgentReply', 'cancelAiAccount', 'changeDesk', 'channelSummary',
   'checkAiProvider', 'checkConnection', 'checkRunner', 'closeSharedInvite', 'companySignIn', 'confirmMyEmail', 'configureRoutineWebhook',
   'connectAiAccount', 'connectAiProvider', 'connectCompanySignIn', 'connectService', 'connectionEditDone', 'connectionTools', 'connections',
   'continueAgentReply', 'createAgent', 'createSharedInvite', 'dayWork', 'declineCall', 'deleteRole', 'deleteTeam', 'disconnectCompanySignIn',
@@ -15,7 +15,8 @@ const LISTED_ONLY: ReadonlySet<string> = new Set([
   'finishAiAccount', 'firstSetup', 'importAgentFile', 'invitePerson', 'joinCall', 'leaveCall',
   'linkCompanyAccount', 'listRoutines', 'listSkills', 'moveTeamCard', 'myAccess', 'myAiAccounts', 'myAttachmentRoom',
   'myCompanyAccount', 'myEmail', 'openDesk', 'openInvites', 'pauseAgents', 'peopleAndRoles', 'previewAgentFile',
-  'putOffFirstSetup', 'react', 'reactivatePerson', 'readNotices', 'reconnectService', 'releaseAgent', 'releaseAttachmentRoom',
+  'putOffFirstSetup', 'react', 'reactivatePerson', 'readNotices', 'readyTeam', 'reconnectService', 'refuseReadyTeam', 'releaseAgent',
+  'releaseAttachmentRoom',
   'removeAgentMemory', 'removeAiAccount', 'removeAiProvider', 'removeConnection', 'removeRoutineWebhook', 'removeRunner',
   'removeTeamCard', 'removeTeamCardComment', 'renameAiAccount', 'renameConnection', 'retryAgentReply', 'routineMade', 'routineRuns',
   'routineSources', 'routineSteps', 'routineWebhook', 'saveRole',

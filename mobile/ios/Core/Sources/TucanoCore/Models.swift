@@ -250,8 +250,8 @@ public struct Message: Decodable, Identifiable, Hashable, Sendable {
         let answer = !deleted && author.agentId != nil
         result = answer && card?.valid == true ? card : nil
         let files: [Artifact] = c.value(.attachments, [])
-        // One that lost files keeps the ones that stayed, whoever wrote it.
-        attachments = answer || filesRemoved != nil ? files.filter { [id, conversationId] in $0.messageId == id && $0.conversationId == conversationId } : []
+        // Whoever wrote it: a person's pictures and files come on their message too.
+        attachments = deleted ? [] : files.filter { [id, conversationId] in $0.messageId == id && $0.conversationId == conversationId }
     }
 
     /// One taken back comes without words: every place that shows a message says so, in the app's language now.
@@ -273,7 +273,12 @@ public struct Message: Decodable, Identifiable, Hashable, Sendable {
         case .agent(let id): ["kind": "agent", "id": id]
         case .routine(let id): ["kind": "routine", "id": id]
         }
-        return ["id": id, "at": at, "conversationId": conversationId,
+        // What each file is, never what is in it: a message that is only a photo still says so.
+        let files = attachments.map { file -> [String: Any] in
+            ["id": file.id, "agentId": file.agentId as Any, "conversationId": file.conversationId as Any, "messageId": file.messageId as Any,
+             "kind": file.kind as Any, "name": file.name, "title": file.title as Any, "size": file.size as Any, "createdAt": file.createdAt as Any]
+        }
+        return ["id": id, "at": at, "conversationId": conversationId, "attachments": files,
                 "text": deleted ? "" : written, "author": from, "threadId": threadId as Any, "threadArchivedAt": threadArchivedAt as Any,
                 "failed": failed, "asked": asked, "noNews": noNews, "ranWith": ranWith?.kept as Any, "filesRemoved": filesRemoved as Any,
                 "deletedAt": (deleted ? at : nil) as Any] // when doesn't matter: that it was
@@ -556,6 +561,7 @@ public struct Snapshot: Decodable, Sendable {
     public var served: Served // the methods it answers: an older one sends no list at all
     public var agentAccess: AgentAccess // what this person may do with agents
     public var firstSetup: FirstSetup? // what the installation still lacks, for its owner
+    public var readyTeam: Bool // a team of agents that came with the installation waits for this person, its owner
     public var arrival: Arrival? // what receives this person, whom an invite just brought
     public var proposedIn: [String] // the conversations with a proposal waiting for this person
     public var summaryFloor: Double // when people first came in: a channel's threads from before keep their summaries to themselves. 0: nobody did
@@ -583,6 +589,7 @@ public struct Snapshot: Decodable, Sendable {
         served = postgres.map { Served($0) } ?? Served()
         agentAccess = AgentAccess(postgres?["agents"])
         firstSetup = FirstSetup(postgres)
+        readyTeam = readyTeamWaits(postgres)
         arrival = Arrival(postgres)
         replies = ReplyAccess(available: agentAccess.answers == true, paused: settings.raw["paused"] == .bool(true))
         atWork = atWorkAtOpening(postgres, conversations)
@@ -878,7 +885,7 @@ public struct WikiHit: Decodable, Identifiable, Hashable, Sendable {
 
 // MARK: what agents made
 
-/// A file an agent showed in the chat: served by the server at /artifact/<id>/<name>.
+/// A file an agent showed in the chat, or a person sent: served by the server at /artifact/<id>/<name>.
 public struct Artifact: Decodable, Identifiable, Hashable, Sendable {
     public let id: String
     public var agentId: String?
@@ -889,7 +896,8 @@ public struct Artifact: Decodable, Identifiable, Hashable, Sendable {
     public var title: String?
     public var size: Double?
     public var createdAt: Double?
-    public var path: String { "artifact/\(id)/\(name.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed.subtracting(CharacterSet(charactersIn: "/"))) ?? name)" }
+    public var path: String { "artifact/\(id)/\(name.addingPercentEncoding(withAllowedCharacters: Self.inAName) ?? name)" }
+    private static let inAName = CharacterSet.urlPathAllowed.subtracting(CharacterSet(charactersIn: "/"))
     /// What it goes by on screen: its title, or the file's name when it has none.
     public var called: String { title.flatMap { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : $0 } ?? name }
 }

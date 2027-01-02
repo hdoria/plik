@@ -180,7 +180,7 @@ describe.skipIf(!ready)('the chat in the browser on PostgreSQL', () => {
       let loads = 0
       // Loads of the app's page only: Chromium shows one of its own when a page doesn't come.
       first.on('load', () => first.url().startsWith(url()) && loads++)
-      await first.route('**/events', (route) => ++attempts === 1 ? route.fulfill({ status: 403 }) : route.continue())
+      await first.route(/\/events(?:\?|$)/u, (route) => ++attempts === 1 ? route.fulfill({ status: 403 }) : route.continue())
       await firstNavigation(first, url())
       await first.locator(FIELD).waitFor()
       expect(attempts).toBe(2)

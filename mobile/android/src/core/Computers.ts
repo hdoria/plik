@@ -1,4 +1,4 @@
-import { type InviteLine, refused } from './InviteDesk'
+import { type InviteLine, refused, unanswered } from './InviteDesk'
 import { type Agent, type JSON, Decodable, keyed, listOf } from './Models'
 import { Reread } from './Reread'
 
@@ -68,6 +68,9 @@ export interface ComputerLine extends InviteLine {
 /** Everything, for an administrator. For anyone else, the ids of the agents they could have use one now. */
 type Said = ComputersView | readonly string[]
 
+/** What to wait before a reading that the network lost goes again: the page's (read-again.ts). After the last one, it failed. */
+const AGAIN_MS = [1000, 3000, 9000]
+
 /**
  * The agents' computers as the server last said them, and the changes to who may use one. (Computers.swift)
  */
@@ -80,10 +83,16 @@ export class ComputerBook {
   private before: Said | null = null
   /** The last reading ended well. */
   private answered = false
+  /** What the server last said still counts for the option to send files: nothing was lost since, or another reading comes by itself. */
+  private stood = false
   /** A screen asked: from then on the news brings it again. */
   private wanted = false
   private reads = new Reread()
   private reading: Promise<void> = Promise.resolve()
+  /** The fields with files waiting to go: while there is one, a reading that the network lost goes again. */
+  private fields = new Set<object>()
+  /** Until it does. */
+  private resting: ReturnType<typeof setTimeout> | undefined
   /** The changes on their way, by agent: what each asks for. */
   private changing = new Map<string, boolean>()
   /** Goes up when the person signs out: an answer asked before is no one's. */
@@ -125,20 +134,76 @@ export class ComputerBook {
    * answer, as on the page, so that a choice isn't taken back with nothing changed.
    */
   get known(): boolean {
-    const said = this.said ?? this.before
-    return this.answered && (said === null || said instanceof ComputersView === this.line.isAdmin)
+    return this.answered && this.theirs
   }
 
   /** This agent has one, on and isolated, that opens any file. By the same answer. */
   opens(a: Agent): boolean {
-    return this.known && this.standingBy(this.said ?? this.before, a) === 'ready'
+    return this.known && this.hasOne(a)
+  }
+
+  /**
+   * As `known`, for the option to send files: also while a reading that the network lost goes again. What leaves by
+   * itself goes by `known`, and waits for no other.
+   */
+  get stands(): boolean {
+    return this.stood && this.theirs
+  }
+
+  /** As `opens`, for that option. */
+  stillOpens(a: Agent): boolean {
+    return this.stands && this.hasOne(a)
+  }
+
+  /** What was said last was said to who this person is now. */
+  private get theirs(): boolean {
+    const said = this.said ?? this.before
+    return said === null || said instanceof ComputersView === this.line.isAdmin
+  }
+
+  private hasOne(a: Agent): boolean {
+    return this.standingBy(this.said ?? this.before, a) === 'ready'
   }
 
   /** A screen shows them. It ends when what is here is from after it was asked for. */
   read(): Promise<void> {
     this.wanted = true
-    if (this.reads.ask()) this.reading = this.take()
+    this.go(0)
     return this.reading
+  }
+
+  /** A field has files waiting to go: reads now, and again by itself while the network loses it. Returns what ends that. */
+  keepAsking(): () => void {
+    const field = {}
+    this.fields.add(field)
+    void this.read()
+    return () => {
+      if (!this.fields.delete(field) || this.fields.size > 0 || this.resting === undefined) return
+      this.rested()
+      this.stood = false
+      this.before = null
+    }
+  }
+
+  /** `lost`: how many readings the network lost in a row before this one. */
+  private go(lost: number): void {
+    if (!this.reads.ask()) return
+    this.rested()
+    this.reading = this.take(lost)
+  }
+
+  /** The wait is over, or is no longer needed. */
+  private rested(): void {
+    clearTimeout(this.resting)
+    this.resting = undefined
+  }
+
+  /** After a reading that the network lost: whether another comes by itself. */
+  private goesAgain(lost: number): boolean {
+    const wait = AGAIN_MS[lost]
+    if (wait === undefined || this.fields.size === 0) return false
+    this.resting = setTimeout(() => this.go(lost + 1), wait)
+    return true
   }
 
   /** The server says that something changed, and no more than that. */
@@ -162,8 +227,10 @@ export class ComputerBook {
   left(): void {
     this.session += 1
     this.said = this.before = null
-    this.lost = this.wanted = this.answered = false
+    this.lost = this.wanted = this.answered = this.stood = false
     this.reads = new Reread()
+    this.fields = new Set()
+    this.rested()
     this.changing = new Map()
     this.changed()
   }
@@ -205,7 +272,7 @@ export class ComputerBook {
     this.said = new ComputersView(this.said.runners, allowed ? [...others, agentId] : others)
   }
 
-  private async take(): Promise<void> {
+  private async take(lost: number): Promise<void> {
     const { session } = this
     for (;;) {
       let found: Said | null = null
@@ -220,11 +287,15 @@ export class ComputerBook {
       if (keep) {
         this.lost = failure !== null
         this.answered = failure === null
-        this.before = null
+        if (!unanswered(failure) || !(again || this.goesAgain(lost))) {
+          this.stood = this.answered
+          this.before = null
+        }
         if (failure === null || refused(failure)) this.said = found
         this.changed()
       }
       if (!again || !this.reads.ask()) return
+      lost = 0
     }
   }
 

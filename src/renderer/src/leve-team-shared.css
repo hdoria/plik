@@ -268,7 +268,7 @@
   resize: vertical;
 }
 .lvt-wait__ask textarea:focus {
-  box-shadow: inset 0 0 0 1.5px var(--lv-go);
+  box-shadow: inset 0 0 0 1.5px var(--icon-ink, var(--lv-go));
 }
 /* the folders, each saying who sees it */
 .lvt-folders {

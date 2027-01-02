@@ -28,16 +28,20 @@ export function openFile(page: string, server: string): OpenFile | null {
   return name === null ? null : { name, path: `${at[1]}?download=1` }
 }
 
-/** Its name in the address, read back. One too long for a folder keeps its end, with the extension. */
+/** Its name in the address, read back. */
 function fileName(written: string): string | null {
-  let read: string
   try {
-    read = decodeURIComponent(written).replace(/\//g, '_')
+    return folderName(decodeURIComponent(written))
   } catch {
     return null
   }
-  if (read === '.' || read === '..') return null
-  const letters = [...read]
+}
+
+/** A name as a folder takes it, and never one of another folder: null when there is none. One too long keeps its end, with the extension. */
+export function folderName(given: string): string | null {
+  const name = given.replace(/\//g, '_')
+  if (name === '' || name === '.' || name === '..') return null
+  const letters = [...name]
   let size = letters.reduce((sum, letter) => sum + sizeOf(letter), 0)
   while (size > LONGEST) size -= sizeOf(letters.shift()!)
   return letters.join('')
@@ -46,7 +50,7 @@ function fileName(written: string): string | null {
 const sizeOf = (letter: string): number => utf8Bytes(letter.codePointAt(0)!).length
 
 /** Why the file didn't come. */
-export type NoFile = 'offline' | 'signedOut' | 'unavailable' | 'failed'
+export type NoFile = 'offline' | 'signedOut' | 'unavailable' | 'tooBig' | 'failed'
 
 export class NotSaved extends Error {
   constructor(readonly kind: NoFile) {
@@ -70,6 +74,8 @@ export class NotSaved extends Error {
         return L.t('Entre de novo para baixar este arquivo.')
       case 'unavailable':
         return L.t('Este arquivo não está mais disponível para você.')
+      case 'tooBig':
+        return L.t('Este arquivo é grande demais para baixar pelo app. Baixe pelo navegador.')
       case 'failed':
         return L.t('Não consegui baixar o arquivo. Tente de novo.')
     }

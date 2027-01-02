@@ -7,7 +7,7 @@ import { SourcesShelf, saySources } from '../core/RoutineSources';
 import { L10n, t } from '../ui/L10n';
 import { body, useTheme } from '../ui/Theme';
 import { WholeTitle } from '../ui/Scaffolds';
-import { RoutineWebhook } from './RoutineWebhook';
+import { RoutineWebhook, useRoutineWebhook } from './RoutineWebhook';
 import { FormColumn, FormSection, FormSheet, SmallButton } from './TeamKit';
 
 /** What a routine can look up by itself (RoutineSources.swift), read while it's on screen. `choice`: what is picked in its form. */
@@ -42,12 +42,13 @@ export function RoutineSources({ routine, choice = null }: { routine: Routine; c
 
 /** For whoever sees a routine and can't change it: what it can look up and any webhook deliveries they can read. */
 export function RoutineSourcesSheet({ routine, onDismiss }: { routine: Routine; onDismiss: () => void }) {
+  const webhook = useRoutineWebhook(routine);
   return (
-    <FormSheet onDismiss={onDismiss} title={routine.name} titleScrolls dirty={false}>
+    <FormSheet onDismiss={onDismiss} title={routine.name} titleScrolls dirty={false} webhook={webhook}>
       <FormColumn>
         <WholeTitle />
         <RoutineSources routine={routine} />
-        <RoutineWebhook key={routine.id} routine={routine} />
+        <RoutineWebhook desk={webhook} />
       </FormColumn>
     </FormSheet>
   );

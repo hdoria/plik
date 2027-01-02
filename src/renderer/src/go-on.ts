@@ -7,6 +7,8 @@ type Arrival = "here" | "away" | "expired";
 interface Continuation {
   current: () => boolean;
   finish: (to?: View) => Arrival;
+  // It expired only because the page starts over, with whoever asked still here.
+  startsOver: () => boolean;
 }
 
 /**
@@ -22,6 +24,7 @@ export const goOnFromHere = (
   const scope = answerScope(getState());
   let stayed = true;
   let expired = false;
+  let startsOver = false;
   const stop = (): void => {
     expired = true;
     unsubscribe();
@@ -32,6 +35,10 @@ export const goOnFromHere = (
     }
     const state = getState();
     if (scope === null || answerScope(state) !== scope || !allowed(state)) {
+      startsOver =
+        scope !== null &&
+        answerScope({ ...state, answersClosed: false }) === scope &&
+        allowed(state);
       stop();
       return "expired";
     }
@@ -57,5 +64,6 @@ export const goOnFromHere = (
       }
       return where;
     },
+    startsOver: () => startsOver,
   };
 };

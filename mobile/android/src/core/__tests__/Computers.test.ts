@@ -1,4 +1,5 @@
-import { beforeEach, describe, expect, test } from 'vitest'
+import { readFileSync } from 'node:fs'
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 import { ComputerBook, ComputersView, mayBeGiven } from '../Computers'
 import { Agent, type JSON } from '../Models'
 
@@ -359,6 +360,235 @@ describe('changing who may use it', () => {
     book.left()
     expect((await book.allow('nico', true)).kind).toBe('busy')
     expect(asked).toEqual([])
+  })
+})
+
+describe('with files waiting to go, a reading that the network loses', () => {
+  beforeEach(() => {
+    vi.useFakeTimers()
+    line.isAdmin = false
+  })
+  afterEach(() => { vi.useRealTimers() })
+
+  const wait = (ms: number): Promise<unknown> => vi.advanceTimersByTimeAsync(ms)
+  const says = async (json: JSON): Promise<void> => {
+    asked.at(-1)!.answer(json)
+    await wait(0)
+  }
+  const fails = async (why: Error): Promise<void> => {
+    asked.at(-1)!.fail(why)
+    await wait(0)
+  }
+  /** What the option to send them goes by, and what leaves with nobody looking does. */
+  const option = (): boolean[] => [book.stands, book.stillOpens(vera)]
+  const alone = (): boolean[] => [book.known, book.opens(vera)]
+  const NOTHING = [false, false]
+
+  test('goes again by itself, and its answer is the one that counts', async () => {
+    book.keepAsking()
+    await fails(silence)
+    expect([option(), asked.length]).toEqual([NOTHING, 1])
+    await wait(999)
+    expect(asked).toHaveLength(1)
+    await wait(1)
+    expect(asked).toHaveLength(2)
+    await says(['vera'])
+    expect([option(), alone(), book.lost]).toEqual([[true, true], [true, true], false])
+    await wait(600_000)
+    expect(asked).toHaveLength(2)
+  })
+
+  test('goes three more times, further apart, and the third one may still bring the answer', async () => {
+    book.keepAsking()
+    for (const [n, ms] of [1000, 3000, 9000].entries()) {
+      await fails(silence)
+      await wait(ms - 1)
+      expect(asked).toHaveLength(n + 1)
+      await wait(1)
+      expect(asked).toHaveLength(n + 2)
+    }
+    await says(['vera'])
+    expect(option()).toEqual([true, true])
+  })
+
+  test('is left at that after four', async () => {
+    book.keepAsking()
+    for (const ms of [1000, 3000, 9000]) {
+      await fails(silence)
+      await wait(ms)
+    }
+    await fails(silence)
+    await wait(600_000)
+    expect([option(), book.lost, asked.length]).toEqual([NOTHING, true, 4])
+  })
+
+  test('waits as the page and the iPhone do', () => {
+    const file = (path: string): string => readFileSync(new URL(`../../../../../${path}`, import.meta.url), 'utf8')
+    expect(file('src/renderer/src/read-again.ts')).toContain('const AGAIN_MS = [1000, 3000, 9000];')
+    expect(file('mobile/ios/Core/Sources/TucanoCore/Computers.swift')).toContain('static let again: [Duration] = [.seconds(1), .seconds(3), .seconds(9)]')
+  })
+
+  test.each([
+    ['refused', () => fails(no)],
+    ['answered by a server that failed', () => fails(broken)],
+    ['answered with what cannot be read', () => says({})],
+  ])('but not one %s, first or after one lost', async (_what, ends) => {
+    book.keepAsking()
+    await ends()
+    await wait(600_000)
+    expect([option(), book.lost, asked.length]).toEqual([NOTHING, true, 1])
+    void book.read()
+    await fails(silence)
+    await wait(1000)
+    await ends()
+    await wait(600_000)
+    expect([option(), book.lost, asked.length]).toEqual([NOTHING, true, 3])
+  })
+
+  test('nor once the files went, while it waits or is on its way', async () => {
+    const stop = book.keepAsking()
+    await fails(silence)
+    stop()
+    await wait(600_000)
+    expect(asked).toHaveLength(1)
+    const other = book.keepAsking()
+    expect(asked).toHaveLength(2)
+    other()
+    await fails(silence)
+    await wait(600_000)
+    expect([option(), asked.length]).toEqual([NOTHING, 2])
+  })
+
+  test('goes on for the files of another conversation, in the same row', async () => {
+    const stop = book.keepAsking()
+    await fails(silence)
+    await wait(500)
+    const other = book.keepAsking()
+    expect(asked).toHaveLength(2)
+    await fails(silence)
+    await wait(999)
+    expect(asked).toHaveLength(2)
+    stop()
+    stop()
+    await wait(1)
+    expect(asked).toHaveLength(3)
+    await fails(silence)
+    other()
+    await wait(600_000)
+    expect(asked).toHaveLength(3)
+  })
+
+  test('nor once the person signed out, and it holds nothing of the next session', async () => {
+    const stop = book.keepAsking()
+    await fails(silence)
+    book.left()
+    await wait(600_000)
+    expect(asked).toHaveLength(1)
+    // What is on its way as they leave starts nothing either, nor does a field of before stop the one of now.
+    book.keepAsking()
+    book.left()
+    await fails(silence)
+    await wait(600_000)
+    expect(asked).toHaveLength(2)
+    book.keepAsking()
+    stop()
+    await fails(silence)
+    await wait(1000)
+    expect(asked).toHaveLength(4)
+  })
+
+  test.each([
+    ['news', () => book.news()],
+    ['another state', () => book.doubt()],
+    ['another screen', () => void book.read()],
+  ])('goes at once with %s while it waits, and starts no second row', async (_what, asks) => {
+    book.keepAsking()
+    await fails(silence)
+    await wait(900)
+    asks()
+    expect(asked).toHaveLength(2)
+    await wait(600_000)
+    expect(asked).toHaveLength(2)
+    await fails(silence)
+    await wait(999)
+    expect(asked).toHaveLength(2)
+    await wait(1)
+    expect(asked).toHaveLength(3)
+    await says(['vera'])
+    await wait(600_000)
+    expect([option(), asked.length]).toEqual([[true, true], 3])
+  })
+
+  test('with news while it is on its way, is followed by one reading alone, and the choice stays', async () => {
+    book.keepAsking()
+    await says(['vera'])
+    book.news()
+    book.news()
+    book.news()
+    expect(asked).toHaveLength(2)
+    await fails(silence)
+    expect([option(), alone(), asked.length]).toEqual([[true, true], NOTHING, 3])
+    await wait(600_000)
+    expect(asked).toHaveLength(3)
+    // It counts from the beginning again, from this one: no wait was left from the one before.
+    await fails(silence)
+    expect(asked).toHaveLength(3)
+    await wait(1000)
+    book.news()
+    await fails(silence)
+    await fails(silence)
+    await wait(1000)
+    expect(asked).toHaveLength(6)
+    await says(['vera'])
+    await wait(600_000)
+    expect([option(), alone(), asked.length]).toEqual([[true, true], [true, true], 6])
+  })
+
+  test.each([
+    ['anyone', false, ['vera'] as JSON],
+    ['an administrator', true, view(['vera'], runner())],
+  ])('leaves the choice of %s as it was until the last one, and nothing else goes by what was said before', async (_who, isAdmin, answer) => {
+    line.isAdmin = isAdmin
+    book.keepAsking()
+    await says(answer)
+    book.doubt()
+    for (const ms of [1000, 3000, 9000]) {
+      await fails(silence)
+      expect([option(), alone()]).toEqual([[true, true], NOTHING])
+      await wait(ms)
+    }
+    await fails(silence)
+    expect([option(), alone()]).toEqual([NOTHING, NOTHING])
+  })
+
+  test('takes the choice back at once when it is refused, or when the person is no longer who it was said to', async () => {
+    book.keepAsking()
+    await says(['vera'])
+    book.news()
+    await fails(silence)
+    line.isAdmin = true
+    expect(option()).toEqual(NOTHING)
+    line.isAdmin = false
+    expect(option()).toEqual([true, true])
+    await wait(1000)
+    await fails(no)
+    expect(option()).toEqual(NOTHING)
+  })
+
+  test('ends for whoever asked as it always did, without waiting for the others', async () => {
+    book.keepAsking()
+    await fails(silence)
+    let ended = false
+    void book.read().then(() => { ended = true })
+    await fails(silence)
+    expect([ended, book.known, asked.length]).toEqual([true, false, 2])
+  })
+
+  test('does not go again with no files waiting', async () => {
+    void book.read()
+    await fails(silence)
+    await wait(600_000)
+    expect(asked).toHaveLength(1)
   })
 })
 

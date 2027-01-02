@@ -8,6 +8,7 @@ import { comesBack, contentOf, conversationOf, filesWithout, foundWithout, reviv
 import { type DraftStorage, FormDrafts } from '../core/FormDrafts'
 import { History, type OlderPage, readHistory } from '../core/History'
 import { pushHandle } from '../core/Push'
+import { OfflineVisit } from '../core/OfflineVisit'
 import { OneWrite } from '../core/OneWrite'
 import type { OpenFile } from '../core/OpenFile'
 import { Outgoing, mayRepeat, type SendEnd, afterSend } from '../core/Outgoing'
@@ -49,13 +50,14 @@ import { type Ending, saidAway, type OwnTexts, type ToolProposal } from '../core
 import { type Reading, Told, readBack } from '../core/Decision'
 import { movesApprovals } from '../core/Approvals'
 import { AgentReply, type AtWork, ReplyBook } from '../core/Replies'
-import { type Arrival, type FirstSetup, type Look, type OpeningStep, Picks, type ProfileChange, arrivalAfter, lacksFirstAgent, lookOf, openingKept, openingLeaves, partsOf, profileHas } from '../core/Preferences'
+import { type Arrival, type FirstSetup, type Look, type OpeningLacks, type OpeningStep, Picks, type ProfileChange, arrivalAfter, lacksAi, lacksFirstAgent, lookOf, openingKept, openingLeaves, partsOf, profileHas } from '../core/Preferences'
 import { AiLimitBook, type LimitWhose } from '../core/AiLimits'
 import { ComputerBook, type ComputerChange } from '../core/Computers'
 import { DayShelf } from '../core/DayWork'
 import { Elapsed } from '../core/Elapsed'
 import { FileRoomBook, type RoomAsked } from '../core/FileRoom'
 import { InboxBook } from '../core/InboxBook'
+import { FileShelf } from '../core/ConversationFiles'
 import { KeptFiles } from '../core/KeptFiles'
 import { inSession } from '../core/InSession'
 import { LostPictures } from '../core/LostPictures'
@@ -75,6 +77,7 @@ import { type ThreadStanding, threadForReply, ThreadRoots } from '../core/Thread
 import { Turns } from '../core/Turns'
 import { WikiDesk } from '../core/WikiDesk'
 import { WikiSourceDesk } from '../core/WikiSourceDesk'
+import { ModelSaves, type OpenedModel, type UnsavedModel } from '../core/WikiUpkeep'
 import { AgentAccess, type AgentsOff } from '../core/AgentAccess'
 import { type Need, countOf, needsOf } from '../core/Needs'
 import { OwnMemoryDesk } from '../core/OwnMemoryDesk'
@@ -150,6 +153,8 @@ export type Picture = { readonly uri: string; readonly width: number | null; rea
 
 /** What the pictures kept may weigh together, and each: drawn, width × height × 4 (the Kotlin's ImageBitmap); its text until then. */
 const PICTURES = 48 * 1024 * 1024
+/** As much of the files as they came: a conversation full of photos would fill the phone. */
+const FILES = 48 * 1024 * 1024
 const weightOf = (p: Picture): number => (p.width != null && p.height != null ? p.width * p.height * 4 : p.uri.length)
 
 export type Phase = 'connecting' | 'live' | 'offline' | 'signedOut'
@@ -171,8 +176,6 @@ function isCancel(e: unknown): boolean {
   return e instanceof Error && e.name === 'AbortError'
 }
 
-type OfflineVisit = { revoked: boolean; pending: Set<Store> }
-
 /**
  * One Tucano, live: the snapshot it sends when the line opens, kept current by its events.
  * Everything the screens show comes from here, and every action goes through here. (Store.swift)
@@ -181,8 +184,7 @@ type OfflineVisit = { revoked: boolean; pending: Set<Store> }
  * does; the words of a reply being written change only its own LiveText (`useLive`).
  */
 export class Store {
-  private static readonly visits = new Map<string, OfflineVisit>()
-  private offlineOwner: OfflineVisit
+  private readonly offlineVisit: OfflineVisit
   private reader = 0
   static readonly Phase = { Connecting: 'connecting', Live: 'live', Offline: 'offline', SignedOut: 'signedOut' } as const
 
@@ -217,6 +219,7 @@ export class Store {
     served: new Served(), // the methods this Tucano answers
     agentAccess: new AgentAccess(), // what this person may do with agents
     firstSetup: null as FirstSetup | null, // what the installation still lacks, for its owner
+    readyTeam: false, // a team that came with the installation waits for its owner
     arrival: null as Arrival | null, // what receives who an invite just brought
     agents: [] as Agent[],
     conversations: [] as Conversation[],
@@ -257,7 +260,7 @@ export class Store {
     const previous = this.s.phase
     this.s.phase = v
     if (v === 'signedOut') {
-      this.formDrafts.clear()
+      this.eraseCopy(true)
       for (const desk of this.routineWebhooks) desk.forget()
     } else if (previous === 'live' && v !== 'live') {
       for (const desk of this.routineWebhooks) desk.disconnected()
@@ -266,9 +269,6 @@ export class Store {
     if (v === 'signedOut') {
       this.lostPictures.pause()
       this.copying.drop()
-      eraseOffline(this.server.id)
-      this.offline.reset()
-      this.places.left()
       this.chatPins = new Set()
       this.favorites = []
       this.muted = []
@@ -277,6 +277,7 @@ export class Store {
       this.s.settings = new Settings({})
       this.picks = new Picks()
       this.s.firstSetup = null
+      this.s.readyTeam = false
       this.s.arrival = null
       this.s.needsName = false
       this.s.former = []
@@ -305,6 +306,7 @@ export class Store {
       this.s.revision++
       this.replyBook.left()
       this.wikiSourceDesk.left()
+      this.modelSaves.left()
       this.memoryDesk.left()
       this.toldWell = new Told()
       this.toldBadly = new Told()
@@ -321,6 +323,7 @@ export class Store {
       this.loaded = false
       this.archiving.clear()
       this.history.clear()
+      this.listFiles()
       this.threadRoots.opened()
       this.drafts.clear()
       this.draftLosses.clear()
@@ -338,6 +341,16 @@ export class Store {
   get arrival(): Arrival | null { return this.s.arrival }
   /** The installation's first agent is still to be made, by this person. */
   get lacksFirstAgent(): boolean { return lacksFirstAgent(this.firstSetup, this.team) }
+  /** May see the team of agents that came with the installation, and choose about it: its owner alone. */
+  get choosesReadyTeam(): boolean { return this.phase !== 'signedOut' && this.isOwner && this.serves('readyTeam', 'bringReadyTeam', 'refuseReadyTeam') }
+  /** One waits for this person. */
+  get readyTeam(): boolean { return this.s.readyTeam && this.choosesReadyTeam }
+  /** The first agent has no AI to answer with, and this person may connect one. */
+  get lacksAi(): boolean {
+    const { ai } = this
+    return lacksAi(this.firstSetup) && this.aiReach === 'installation' && (ai === null || (ai.keys.length === 0 && ai.accounts.every((a) => a.signedInAt === null)))
+  }
+  get openingLacks(): OpeningLacks { return { ai: this.lacksAi, firstAgent: this.lacksFirstAgent, readyTeam: this.readyTeam } }
   get agents(): Agent[] { return this.s.agents }
   set agents(v: Agent[]) { this.set('agents', v) }
   get conversations(): Conversation[] { return this.s.conversations }
@@ -386,7 +399,10 @@ export class Store {
   get wholeHistory(): ReadonlySet<string> { return this.history.whole }
   /** Bumped when messages change (not while a reply is written: that's its LiveText). */
   get revision(): number { return this.s.revision }
-  private bumpRevision(): void { this.set('revision', this.s.revision + 1) }
+  private bumpRevision(): void {
+    this.listFiles()
+    this.set('revision', this.s.revision + 1)
+  }
 
   // The messages, read only through `revision`: a reply being written changes its own
   // LiveText, not every screen that lists messages; the other changes come together at most ten
@@ -415,8 +431,7 @@ export class Store {
   /** `tabs`: the navigation, which knows the conversations with a screen alive in any tab (Nav). */
   constructor(readonly server: Server, token: string, private readonly tabs: { readonly conversations: ReadonlySet<string> } = { conversations: new Set() }, storage?: DraftStorage) {
     // Until a snapshot confirms access, this visit only sees the previous cache.
-    this.offlineOwner = Store.visits.get(server.id) ?? { revoked: false, pending: new Set() }
-    Store.visits.set(server.id, this.offlineOwner)
+    this.offlineVisit = new OfflineVisit(server.id, () => this.discardUnverifiedCache())
     this.formDrafts = new FormDrafts(this, storage, () => this.changed(),
       () => { this.problem = t('Não consegui guardar o rascunho neste aparelho. Mantenha o formulário aberto.') },
       (kind, target, draft) => {
@@ -442,7 +457,7 @@ export class Store {
       })
     this.offline = new Offline(server.id)
     const cached = this.offline.recent()
-    this.places = new ReadingPlaces(server.id, { kept: this.offline.places(), person: cached?.you ?? null, save: (kept) => this.offline.savePlaces(kept) })
+    this.places = new ReadingPlaces(server.id, { kept: this.offline.places(), deferred: this.offline.unavailable, person: cached?.you ?? null, save: (kept) => this.offline.savePlaces(kept) })
     this.chatPins = this.offline.chatPins()
     this.favorites = this.offline.favorites()
     this.muted = this.offline.muted()
@@ -454,6 +469,7 @@ export class Store {
       this.s.you = cached.you
       this.s.served = cached.served
       this.history.restore(cached.messages)
+      this.listFiles()
     }
     this.prefsKey = `store-${server.id}`
     void this.loadDrafts()
@@ -464,7 +480,7 @@ export class Store {
   readonly places: ReadingPlaces
   private flushingQueue = false
   enqueue(chat:string,thread:string|null,text:string,media:MediaDraft,leave:FileLeave|null=null):boolean {
-    if (this.phase === 'signedOut' || this.history.gone(chat)) return false
+    if (!this.canCompose(chat)) return false
     try {
       this.offline.enqueue(chat,thread,text,media,leave)
       this.changed()
@@ -514,7 +530,7 @@ export class Store {
           this.changed()
           continue
         }
-        // While it waited, the thread's first message may have been deleted: without it, the server would write the reply in the channel.
+        // While it waited, the thread's first message may have been deleted: without it, an older server would write the reply in the channel.
         const root=item.thread
         if(root!==null){
           const thread=await threadForReply(()=>this.history.sure(root),()=>this.lookForThread(item.conversation,root))
@@ -566,10 +582,10 @@ export class Store {
   /** Lost before the drafts were read, also one that came back. */
   private readonly lostUnread = new Set<string>()
   private async loadDrafts(): Promise<void> {
-    const { visit, offlineOwner: cache } = this
+    const { visit } = this
     try {
       const text = await AsyncStorage.getItem(`${this.prefsKey}:drafts`)
-      if (!text || visit !== this.visit || cache.revoked || this.closed || this.phase === 'signedOut') return
+      if (!text || visit !== this.visit || this.offlineVisit.revoked || this.closed || this.phase === 'signedOut') return
       const saved = JSON.parse(text) as Record<string, string>
       let lost = false
       for (const [k, v] of Object.entries(saved)) {
@@ -587,8 +603,8 @@ export class Store {
 
   // An empty cache is normal offline. After sign-out, wait for a fresh list instead.
   canCompose(id: string): boolean {
-    if (this.closed || this.phase === 'signedOut' || this.history.gone(id)) return false
-    return this.loaded ? this.conversation(id) !== null : this.visit === 0 && !this.offlineOwner.revoked
+    if (this.closed || this.offlineVisit.revoked || this.phase === 'signedOut' || this.history.gone(id)) return false
+    return this.loaded ? this.conversation(id) !== null : this.visit === 0
   }
 
   // Losing one conversation invalidates its field even if it comes back before React draws again.
@@ -601,7 +617,7 @@ export class Store {
     return this.drafts.get(`${conversationId}|${thread ?? ''}`) ?? ''
   }
   keepDraft(text: string, conversationId: string, thread: string | null): void {
-    if (this.closed || this.phase === 'signedOut' || this.history.gone(conversationId)) return
+    if (!this.canCompose(conversationId)) return
     const key = `${conversationId}|${thread ?? ''}`
     const value = text.trim().length > 0 ? text : null
     if ((this.drafts.get(key) ?? null) === value) return
@@ -611,7 +627,7 @@ export class Store {
   }
   /** The photos and files of a draft. */
   keepMedia(conversationId: string, thread: string | null, media: MediaDraft): void {
-    if (this.closed || this.phase === 'signedOut' || this.history.gone(conversationId)) return
+    if (!this.canCompose(conversationId)) return
     try { this.offline.saveDraft(conversationId, thread, media) } catch { this.problem = t('Não consegui guardar os anexos neste aparelho.') }
   }
   private saveDrafts(): void {
@@ -620,10 +636,7 @@ export class Store {
 
   start(): void {
     if (this.stopIncoming !== null || this.closed) return
-    if (!this.loaded) {
-      if (this.offlineOwner.revoked) this.discardUnverifiedCache()
-      else this.offlineOwner.pending.add(this)
-    }
+    if (!this.loaded) this.offlineVisit.watch()
     this.stopTokens = Notifications.watchToken((token) => this.registerPush(token))
     const owner = this.reader
     this.stopIncoming = this.link.incoming((i) => this.handle(i, owner), () => this.lateSignOut(owner))
@@ -632,7 +645,7 @@ export class Store {
 
   stop(): void {
     if (this.stopIncoming) this.reader++
-    this.offlineOwner.pending.delete(this)
+    this.offlineVisit.stop()
     this.reloading = null
     this.copying.now()
     this.stopTokens?.()
@@ -657,23 +670,26 @@ export class Store {
     this.formDrafts.suspend()
   }
 
+  private eraseCopy(active: boolean): void {
+    this.offlineVisit.signOut(() => {
+      this.firstAccess = undefined
+      try {
+        this.formDrafts.clear()
+        eraseOffline(this.server.id, active)
+      } finally {
+        this.offline.reset()
+        this.places.left()
+      }
+    })
+  }
+
   private lateSignOut(owner: number): void {
-    if (!this.closed || owner + 1 !== this.reader || Store.visits.get(this.server.id) !== this.offlineOwner) return
-    Store.visits.delete(this.server.id)
-    this.offlineOwner.revoked = true
-    this.formDrafts.clear()
-    try {
-      eraseOffline(this.server.id, false)
-    } finally {
-      // Each places.left() must see the new erasure count before the next sign-in.
-      for (const next of this.offlineOwner.pending) next.discardUnverifiedCache()
-      this.offlineOwner.pending.clear()
-      this.offline.reset()
-      this.places.left()
-    }
+    if (!this.closed || owner + 1 !== this.reader) return
+    this.eraseCopy(false)
   }
 
   private discardUnverifiedCache(): void {
+    this.firstAccess = undefined
     this.visit++
     this.copying.drop()
     this.offline.reset()
@@ -848,6 +864,22 @@ export class Store {
     return this.reloading
   }
 
+  // The first list can exclude a conversation that rejoins before the disk unlocks.
+  // Further losses arrive through clearPhone, including between two snapshots.
+  private firstAccess?: Set<string>
+  private recoverOffline(): void {
+    if (!this.offline.unavailable) return
+    this.firstAccess ??= new Set(this.conversations.map(c => c.id))
+    const first = this.firstAccess
+    const allowed = (id: string) => first.has(id) && !this.draftLosses.has(id) && this.conversation(id) !== null
+    if (!this.offline.recover(allowed)) return
+    this.firstAccess = undefined
+    this.places.recover(this.offline.places(), this.you, allowed)
+    this.chatPins = this.offline.chatPins()
+    this.favorites = this.offline.favorites()
+    this.muted = this.offline.muted()
+  }
+
   private async takeSnapshot(owner: number): Promise<boolean> {
     this.newsMeanwhile = false
     this.accessMeanwhile = null
@@ -857,14 +889,11 @@ export class Store {
     try {
       const snap = await this.link.call('snapshot', Snapshot)
       if (owner !== this.reader || this.closed || this.phase === 'signedOut') return false
-      if (!this.loaded) {
-        this.offlineOwner.pending.delete(this)
-        this.offlineOwner = { revoked: false, pending: new Set() }
-        Store.visits.set(this.server.id, this.offlineOwner)
-      }
+      if (!this.offlineVisit.confirm()) return false
       this.s.settings = snap.settings
       this.picks.opened(snap.settings.raw)
       this.s.firstSetup = snap.firstSetup
+      this.s.readyTeam = snap.readyTeam
       this.s.arrival = snap.arrival
       this.arrivalReads.told()
       this.s.served = snap.served
@@ -894,6 +923,7 @@ export class Store {
       }
       this.replyBook.open({ ...snap.replies, available: this.s.agentAccess.answers === true }, snap.atWork.filter((w) => !this.history.gone(w.conversationId)))
       this.lives.clear()
+      this.recoverOffline()
       // What an access took goes from the phone too: while this was on its way, while there was no line, or with the app
       // closed, when all that says so is what was left here.
       for (const id of new Set([...before.map((c) => c.id), ...[...this.drafts.keys()].map(conversationOf), ...this.offline.conversations()])) {
@@ -904,6 +934,7 @@ export class Store {
       this.places.opened(snap.you, new Set(this.conversations.map((c) => c.id)))
       void Notifications.leave(this.server, (id) => this.conversation(id) === null)
       if (this.accessMeanwhile !== null && !this.s.agentAccess.manage) this.stopManaging()
+      this.listFiles()
       this.s.revision++
       this.s.invitesRevision++
       this.loaded = true
@@ -1034,6 +1065,7 @@ export class Store {
         this.threadRoots.removed(e.ids)
         this.bump()
         this.copying.soon()
+        if (e.files.length > 0) this.artifacts = this.artifacts.filter((a) => !e.files.includes(a.id))
         break
       case 'routine': this.routines = upsert(this.routines, e.routine, (x) => x.id); break
       case 'routineRemoved': this.routines = this.routines.filter((r) => r.id !== e.id); break
@@ -1089,6 +1121,11 @@ export class Store {
         this.aiLimits.news()
         void this.readAi()
         void this.readArrival()
+        break
+      case 'readyTeam':
+        this.set('readyTeam', false)
+        // Its first agent is the one that lacks an AI, and only the whole state says which that is.
+        if (this.firstSetup !== null && this.firstSetup.agentId === null) void this.reload()
         break
       case 'connections': void this.readConnections(); break // the open routine's sources heard it too
       case 'agentReplies':
@@ -1176,6 +1213,7 @@ export class Store {
   /** What is here now, for the next time the app opens without a line. */
   private keepCopy(): void {
     this.copying.drop()
+    if (this.offlineVisit.revoked) return
     try {
       this.offline.cache({ you: this.you, people: this.people, agents: this.agents, conversations: this.conversations, served: this.s.served, messages: this.stored.values() })
     } catch { /* The connection remains usable without the disk. */ }
@@ -1242,6 +1280,7 @@ export class Store {
 
   /** The lists, told that messages changed: at once when it's been a while, else once the burst settles. */
   private bump(): void {
+    this.listFiles() // what went of them doesn't wait for the burst
     const now = Date.now()
     if (!this.bumping && now - this.lastBump > 100) {
       this.lastBump = now
@@ -1445,7 +1484,7 @@ export class Store {
   /** The option to send a message's files to the agents it calls: only once the server said that they answer. */
   fileOffer(text: string, conversationId: string, files: readonly AttachedFile[]): FileOffer | null {
     if (!this.loaded || !this.replyBook.active) return null
-    return fileOffer(text, files, this.calledBy(text, conversationId), (a) => this.computers.opens(a), this.s.served.readsDocuments && this.computers.known)
+    return fileOffer(text, files, this.calledBy(text, conversationId), (a) => this.computers.stillOpens(a), this.s.served.readsDocuments && this.computers.stands)
   }
 
   /** Earlier messages of a conversation, from the server, before what's here. False when there are none. */
@@ -1619,6 +1658,11 @@ export class Store {
   /** Ended badly, with nothing to try. */
   replyOver(conversationId: string, threadId: string | null): AgentReply | null {
     return this.phase === 'live' ? this.replyBook.over(conversationId, threadId, (id) => this.agent(id)?.archived === true) : null
+  }
+
+  /** What keeps the channel's lead, or the AI that chooses who answers, from answering there, for whoever the server tells. */
+  leadOut(conversationId: string, threadId: string | null): AgentReply | null {
+    return this.phase === 'live' ? this.replyBook.leadOut(conversationId, threadId) : null
   }
 
   /** Why no agent answers here, when this conversation says so over its field. */
@@ -2176,21 +2220,30 @@ export class Store {
     this.set('latest', { name: placeName(conversationId, rootId) })
   }
 
-  /** What an agent showed with a message (or, without one, all of them). */
+  /** The ones an older server lists apart from the messages. The screens read `allFiles`. */
   get artifacts(): Artifact[] { return this.s.artifacts }
   set artifacts(v: Artifact[]) {
     this.set('artifacts', v)
-    const paths = v.map((a) => a.path)
+    this.listFiles()
+  }
+  private readonly shelf = new FileShelf()
+  /** Every file of the conversations here, of people and of agents, each once. */
+  get allFiles(): readonly Artifact[] { return this.shelf.files }
+  /** With every change to the messages or to the list: of a file that went, nothing that was brought stays. */
+  private listFiles(): void {
+    if (!this.shelf.put(this.s.artifacts, this.index.files)) return
+    const paths = this.allFiles.map((a) => a.path)
     this.files.only(paths)
     this.pictures.only(paths)
   }
+  /** What an agent or a person sent with a message. */
   artifactsOf(messageId: string): Artifact[] {
     // PostgreSQL delivers the files on the message, including on a history page.
     const attached = this.messageById(messageId)?.attachments
     return attached?.length ? attached : this.s.artifacts.filter((a) => a.messageId === messageId)
   }
 
-  private readonly files = new KeptFiles<Uint8Array>()
+  private readonly files = new KeptFiles<Uint8Array>(FILES, (bytes) => bytes.length)
   /** The pictures already drawn: scrolling back doesn't decode them again. */
   readonly pictures = new KeptFiles<Picture>(PICTURES, weightOf)
   /** A file of the server's, signed in; pictures are kept while the app runs. */
@@ -2287,6 +2340,18 @@ export class Store {
   // the wiki's pages, what it is made from and its review
   readonly wikiDesk = new WikiDesk(this)
   saveWikiSchema(text: string): Promise<'done' | 'unsure'> { return this.wikiDesk.saveModel(text) }
+  readonly modelSaves = new ModelSaves()
+  /** Says, wherever the person is, that the model they left being saved isn't, and keeps its text for them. */
+  keepWikiModel(save: number, unsaved: UnsavedModel): void {
+    if (!this.modelSaves.keep(save, unsaved)) return
+    this.problem = unsaved.told
+    this.changed()
+  }
+  /** What the model's screen opens with. It says itself what the banner was saying of it. */
+  openWikiModel(there: string): OpenedModel {
+    if (this.problem !== null && this.problem === this.modelSaves.unsaved?.told) this.problem = null
+    return this.modelSaves.open(there)
+  }
   private readonly wikiSourceDesk = new WikiSourceDesk(this, (text) => digestStringAsync(CryptoDigestAlgorithm.SHA256, text))
   addWikiNote(text: string, title: string): Promise<void> { return this.wikiSourceDesk.note(text, title) }
   addWikiLink(url: string): Promise<void> { return this.wikiSourceDesk.link(url) }
@@ -2871,13 +2936,21 @@ export class Store {
 
   /** The app opens without what is missing. */
   putOffFirstSetup(): Promise<void> { return this.tellOpening('putOffFirstSetup', () => this.request('putOffFirstSetup', { later: true })) }
+  /** The team that came with the installation waits no more: here is what came in, when this phone brought it, and then all there is now. */
+  async readyTeamChosen(made: string | null): Promise<void> {
+    if (this.closed || this.phase === 'signedOut') return
+    this.set('readyTeam', false)
+    if (made !== null && this.firstSetup?.agentId === null) this.set('firstSetup', { agentId: made, later: false })
+    await this.reload()
+  }
   /** The team was met: nothing receives this person again. */
   endArrival(): Promise<void> { return this.tellOpening('endArrival', () => this.request('endArrival', {})) }
   /** A failure is only said: nothing waits on it. */
   private async tellOpening(told: 'endArrival' | 'putOffFirstSetup', write: () => Promise<unknown>): Promise<void> {
     const picks = this.picks
+    const hadAgent = this.firstSetup !== null && this.firstSetup.agentId !== null
     try {
-      await this.saving(write, () => openingKept(told, { arrival: this.arrival, setup: this.firstSetup }), this.unsureOfSetting)
+      await this.saving(write, () => openingKept(told, { arrival: this.arrival, setup: this.firstSetup }, hadAgent), this.unsureOfSetting)
     } catch (e) {
       if (picks !== this.picks || this.closed || !(e instanceof Refusal)) return
       this.problem = e.offline ? e.why : `${t('Não consegui salvar a configuração.')} ${e.why}`

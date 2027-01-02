@@ -242,7 +242,7 @@ describe("text sizes in the iPhone app", () => {
 
     expect(stopped).toStrictEqual([
       // A picture.
-      "Artifacts.swift: most, alignment: .leading",
+      "Artifacts.swift: most, alignment: Alignment(horizontal: side, vertical: .center)",
       "Forms.swift: height / 3",
       // The messages not sent yet. With larger text it leaves room for what can be done with one.
       "Offline.swift: max(items.count == 1 ? 80 : 150, size.isAccessibilitySize ? one + line : one)",

@@ -1093,9 +1093,9 @@ describe.skipIf(!PROOF)('talking to agents on PostgreSQL', () => {
       const lua = await s.agents.create(owner.id, { name: 'Lua', handle: 'lua' })
       const lua2 = await s.agents.create(owner.id, { name: 'Luz', handle: 'luz' })
       const id = await new PostgresChannels(pool, s.chat).createChannel(owner, { name: 'ideias', agentIds: [lua2.id, lua.id] })
-      const ask = async (text: string, threaded: boolean, threadId?: string) => {
+      const ask = async (text: string, threaded: boolean) => {
         const before = fake.calls.length
-        const sent = await s.chat.sendMessage(owner, { conversationId: id, text, threadId })
+        const sent = await s.chat.sendMessage(owner, { conversationId: id, text })
         await s.replies.idle()
         expect(fake.calls).toHaveLength(before + 1)
         expect(sent!.threadId).toBeUndefined()
@@ -1130,7 +1130,13 @@ describe.skipIf(!PROOF)('talking to agents on PostgreSQL', () => {
       const elsewhere = await s.chat.sendMessage(owner, { conversationId: other, text: 'A different conversation' })
       await channels.setChannelMembers(owner, { id, agentIds: [lua.id] })
       await ask('New topic', true)
-      await ask('Another topic', true, elsewhere!.id)
+      // In a thread of another conversation, nothing is written and no agent is asked.
+      const { messages } = await s.chat.snapshot(owner)
+      await expect(s.chat.sendMessage(owner, { conversationId: id, text: 'Lost topic', threadId: elsewhere!.id })).rejects.toThrow(L('core.postgresChat.threadUnavailable'))
+      await s.replies.idle()
+      expect(fake.calls).toHaveLength(5)
+      await expect(s.chat.snapshot(owner)).resolves.toMatchObject({ messages })
+      await ask('Another topic', true)
       expect(allSent(fake.calls.at(-1)!)).not.toContain('A different conversation')
       await channels.setChannelMembers(owner, { id, agentIds: [lua2.id, lua.id] })
       await channels.setThreads(owner, { conversationId: id, on: false })

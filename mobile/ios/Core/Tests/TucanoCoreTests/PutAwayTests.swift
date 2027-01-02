@@ -48,6 +48,28 @@ struct PutAwayTests {
         #expect(screen.left.isEmpty)
     }
 
+    @Test("why a channel's lead stays out comes back only for another reason, another agent or another channel, and not at each message")
+    func leadOut() throws {
+        func out(_ id: String, _ reason: String = "plan-limit", agent: String = "a", in channel: String = "c", _ more: String = "") throws -> AgentReply {
+            try JSONDecoder().decode(AgentReply.self, from: Data(#"{"id":"\#(id)","agentId":"\#(agent)","conversationId":"\#(channel)","status":"failed","reason":"\#(reason)","leadOut":true\#(more)}"#.utf8))
+        }
+        var away = PutAway()
+        #expect(away.left(out: nil) == nil)
+        #expect(away.left(out: try out("o1"))?.id == "o1")
+        away.put(out: try out("o1"))
+        #expect(away.left(out: try out("o2")) == nil)
+        #expect(away.left(out: nil) == nil)
+        #expect(away.left(out: try out("o3")) == nil)
+        #expect(away.left(out: try out("o4", "signed-out"))?.id == "o4")
+        #expect(away.left(out: try out("o5", agent: "b"))?.id == "o5")
+        #expect(away.left(out: try out("o6", in: "other"))?.id == "o6")
+        away.put(out: try out("o7", "spending-limit"))
+        #expect(away.left(out: try out("o8", "spending-limit")) == nil)
+        #expect(away.left(out: try out("o9", "spending-limit", #","limitOf":"agent""#))?.id == "o9")
+        // The lines of what this person asked for are put away apart.
+        #expect(away.left(of: [try Self.reply("r1")]).map(\.id) == ["r1"])
+    }
+
     @Test("one that has just failed is not put away by a tap that was meant for another")
     func arrived() throws {
         let screen = try Screen("r1")

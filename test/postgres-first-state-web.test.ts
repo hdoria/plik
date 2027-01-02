@@ -91,12 +91,15 @@ const holdsTheApp = async (page: Page): Promise<Gate> => {
   return comes;
 };
 
+// The page's line of events, whatever it asks for with it.
+const LINE = /\/events(?:\?|$)/u;
+
 // A proxy in front of the server that takes the first line, says that it is one
 // and passes nothing of it. Everything else goes through.
 async function silentProxy() {
   const lines = { asked: 0, held: 0 };
   const proxy = createServer((req, res) => {
-    if (req.url === "/events") {
+    if (LINE.test(req.url ?? "")) {
       lines.asked += 1;
       if (lines.asked === 1) {
         lines.held = 1;
@@ -258,7 +261,7 @@ describe.skipIf(!ready)("a page that can't open at first", () => {
       });
       const comes = await holdsTheApp(page);
       // As the server answers once the device is disconnected.
-      await page.route("**/events", async (route) => {
+      await page.route(LINE, async (route) => {
         await route.fulfill({ status: 401 });
       });
       await page.route(/\/tucano-web\.js/u, async (route) => {
@@ -288,7 +291,7 @@ describe.skipIf(!ready)("a page that can't open at first", () => {
       const { page } = await ownerPage();
       // As the server answers while its database is away.
       let lines = 0;
-      await page.route("**/events", async (route) => {
+      await page.route(LINE, async (route) => {
         lines += 1;
         await (lines > 4 ? route.continue() : route.fulfill({ status: 503 }));
       });

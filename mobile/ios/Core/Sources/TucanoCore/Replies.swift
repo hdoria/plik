@@ -47,6 +47,10 @@ public struct AgentReply: Decodable, Identifiable, Hashable, Sendable {
     public enum Refusal: Sendable { case routine, access, unknown }
     /// Whose month's limit on AI use had no room for it.
     public enum Spent: String, Sendable { case agent, person, installation }
+    /// What keeps a channel's lead, or the AI that chooses who answers there, from answering: a failure that stays, and of a limit, whose it was.
+    public enum Out: Hashable, Sendable {
+        case noService, rejected, provider, signedOut, planLimit, program, managed, personal, model, limit(Spent)
+    }
 
     public let id: String
     public var agentId: String
@@ -126,6 +130,27 @@ public struct AgentReply: Decodable, Identifiable, Hashable, Sendable {
         guard status == "failed", reason == "spending-limit" else { return nil }
         return limitOf.flatMap(Spent.init(rawValue:)) ?? .installation
     }
+
+    /// Why this one keeps whoever answers in the channel from answering. Nil: it doesn't, or for a reason that this app has
+    /// no words for, and then, as on the page, nothing is said.
+    public var out: Out? {
+        guard leadOut else { return nil }
+        return switch reason {
+        case "not-configured": .noService
+        case "rejected": .rejected
+        case "provider-unavailable": .provider
+        case "signed-out": .signedOut
+        case "plan-limit": .planLimit
+        case "program-missing": .program
+        case "account-managed": .managed
+        case "account-private": .personal
+        case "model-unavailable": .model
+        default: spent.map(Out.limit)
+        }
+    }
+
+    /// Where, which agent and why: what tells one line of these from another.
+    public var outAbout: String { "\(conversationId) \(agentId) \(reason ?? "") \(spent?.rawValue ?? "")" }
 
     /// What the server takes on it now that it ended, by the page's rule (ReplyRows.tsx canAttempt).
     public var attempt: Attempt? {
@@ -339,6 +364,13 @@ public struct ReplyBook: Sendable {
         let own = shown(conversationId).filter { !$0.leadOut }
         let last = own.first { !$0.considering }
         return own.filter { $0.requestId == last?.requestId && $0.attempt != nil && ($0.choosing || !archived($0.agentId)) && (thread == nil || $0.threadId == thread) }
+    }
+
+    /// Why messages that mention no one go unanswered in a channel, told only to whoever chooses who answers there. The first
+    /// alone, and over the channel's field, not a thread's, by the page's rule (PostgresAgents.tsx LeadOut).
+    public func leadOut(_ conversationId: String, thread: String?) -> AgentReply? {
+        guard thread == nil, let first = shown(conversationId).first(where: \.leadOut), first.out != nil else { return nil }
+        return first
     }
 
     /// While agents are paused, whether to say it over the field, by the page's rule (PostgresAgents.tsx ReplyLines):

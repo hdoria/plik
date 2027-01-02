@@ -274,6 +274,18 @@ it('waits for confirmation, shows a refusal and opens pending proposals after a 
   expect(navigate).toHaveBeenCalledExactlyOnceWith({ kind: 'wiki', tab: 'pending' })
 })
 
+test('sends nothing when the role goes just as whoever had it agrees', async () => {
+  await render(detail)
+  ask.mockImplementationOnce(async () => {
+    state = { ...state, people: state.people.map((p) => ({ ...p, role: 'member' as const })) }
+    return true
+  })
+  await click(suggest()!)
+  expect(ask).toHaveBeenCalledOnce()
+  expect(requests('wikiIngestAgain')).toStrictEqual([])
+  expect(navigate).not.toHaveBeenCalled()
+})
+
 it('shows a missing source without sending any model request', async () => {
   await render({ kind: 'wiki', source: 'fontes/ausente' })
   expect(host.textContent).toContain(L('ui.wiki.thisSourceNoLongerExists'))

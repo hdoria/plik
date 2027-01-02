@@ -56,4 +56,10 @@ export const Navigation = {
     const port = host.slice(0, host.length - server.length - 1)
     return port.length >= 2 && port.length <= 5 && /^[0-9]+$/.test(port)
   },
+
+  /** One of those where the server itself answers, and not something else on that machine: at its own port. */
+  isPreviewDoor(url: string | URI, of: string): boolean {
+    const port = (u: URI | null): number => (u === null || u.port === -1 ? 443 : u.port)
+    return Navigation.isPreview(url, of) && port(read(url)) === port(read(of))
+  },
 }

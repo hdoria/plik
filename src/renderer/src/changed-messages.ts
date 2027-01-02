@@ -81,6 +81,10 @@ export const asChanged = (page: Message[], read: number): Message[] =>
       return later && later.at > read ? later.message : message;
     });
 
+// How a message that a search found was left since: null when it is gone, and undefined when nothing was heard of it.
+export const leftAs = (id: string): Message | null | undefined =>
+  removed.has(id) ? null : changed.get(id)?.message;
+
 // A new opening replaces the whole history. A revocation drops that conversation alone.
 export const forgetChanged = (conversationId?: string): void => {
   if (conversationId === undefined) {
