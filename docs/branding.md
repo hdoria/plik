@@ -32,11 +32,14 @@ Edit `displayName` (and `shortName`, up to 12 characters) in `config/product.jso
     "web": "src/renderer/public/apple-touch-icon.png",
     "favicon": "src/renderer/public/favicon.png"
   },
-  "basedOn": { "name": "Tucano", "license": "Apache-2.0", "url": "https://github.com/eduwxyz/tucano" }
+  "basedOn": { "name": "Tucano", "license": "Apache-2.0", "url": "https://github.com/eduwxyz/tucano" },
+  "publisher": { "supportUrl": "", "supportEmail": "", "privacyUrl": "", "answerHours": 0 }
 }
 ```
 
 `server` is the address the desktop app opens on, such as `https://popos.example.com`. Empty, the app asks for it. [Other ways to set it](desktop-client.md#the-servers-address).
+
+`publisher` is who publishes the phone apps, for the people of a server that gives no contact of its own. Fill it in before you publish them: see [Who answers](#who-answers).
 
 Then build again (`npm run build`). The messages that name the product take it as a value (`{product}` in `locales/en.json` and `locales/pt.json`), so no translation changes. `L()` fills `{product}` in by itself with the name the page or the server goes by; a caller may still pass its own.
 
@@ -179,7 +182,32 @@ One phone app talks to servers of different companies, so its name follows the s
 
 The app asks for the name each time it connects, and nothing waits for the answer. It keeps the last name of each server for when there is no network, and forgets it when the phone loses its access to that server. A name that the table above wouldn't take, an answer over 64 KB, or none in 10 seconds changes nothing: the last name stays, or the product's. A connection link that comes from outside the app is asked about with that name too, before it is used, under stricter rules: see [A connection link from outside](../mobile/README.md#a-connection-link-from-outside).
 
-Both phone apps use Plik for the home screen and system permissions. The upstream cloud and site keep their Tucano name. `test/mobile-brand-texts.test.ts` lists these exceptions. A new text that names Tucano fails that test, in either app. Put the name in with `BrandNames.shared.name` on the iPhone and `useBrandName()` on Android, or with `product` on a screen that comes before a server, and leave no article next to it in Portuguese.
+### Who answers
+
+**Help and support**, **Privacy policy** and **Report a problem**, in **You**, and **Report**, on a message, go to the company of the server that is open. The apps take `support` and `legal.privacy` from its `/brand.json` with the name, check them as the page does, keep them for when there is no network and forget them with the name. They never use those of another server. When the server stops giving one, the next answer takes it out.
+
+A server that gives none leaves it to whoever publishes the app, in `publisher` of `config/product.json`. It comes empty:
+
+| Field | What it takes |
+| --- | --- |
+| `supportUrl` | An `https` address with no user or password in it, up to 300 characters. Write it as a browser shows it after opening it: with the last `/`, and accents as `%C3%AD`. The build says how when it isn't. |
+| `supportEmail` | An e-mail address. |
+| `privacyUrl` | An `https` address, as in `supportUrl`. |
+| `answerHours` | Within how many hours you answer a report, up to 720. It needs `supportEmail` or `supportUrl`. With `0` the apps promise no time. |
+
+After a change, run `npm run strings` in `mobile/android`, and build both apps again.
+
+- **The support is one or the other.** With an `email` or a `url` of its own, a server never gets the publisher's beside it, so what is said in a company's conversations goes to nobody else. Until a server has answered the phone once, the publisher's isn't used either: the server may have its own. The promise of `answerHours` is the publisher's, and shows only where the publisher answers.
+- **The privacy policy is apart.** A server without one shows the publisher's, even when it gives a contact.
+- **With nobody to answer**, the lines that would lead nowhere go away. **Report** is always there: the person copies it, to hand to whoever runs the server. The copy is also the way when no e-mail app opens, and where there is only a page, which opens after it. For the lines in **You**, a phone with no e-mail app opens the help page, or else shows the address to copy.
+
+The app stores ask for a way to report what someone else wrote and for a privacy policy, so an app published with `publisher` empty depends on every server giving its own.
+
+`mobile/contact-cases.json` has what is taken and refused. Both apps and the page are tested against it.
+
+### Names kept on purpose
+
+Both phone apps use Plik for the home screen and system permissions, and say **Tucano Pro** of a server that runs in the upstream's cloud. `test/mobile-brand-texts.test.ts` lists these exceptions. A new text that names Tucano fails that test, in either app, and so does any address of the upstream but two: the one that carries notices with the app closed, and the one that tells a server in its cloud. Put the name in with `BrandNames.shared.name` on the iPhone and `useBrandName()` on Android, or with `product` on a screen that comes before a server, and leave no article next to it in Portuguese.
 
 ## For developers
 
@@ -202,6 +230,5 @@ The web app, its opening and onboarding, and the server pages carry the brand. S
 - the desktop app's menus, dialogs and tray (`src/main/`, the `main.*` messages), and its update messages
 - some prompts and tool descriptions that agents read, so an agent may still call the product Tucano in a reply
 - the agent Tuca and its toucan art, which belong to the product's look
-- the links to the upstream phone apps’ help and privacy pages and their report address
 
 Restart the server to apply brand changes. The public brand, icon, theme and manifest load before sign-in. The invitation and pairing pages use the same brand.

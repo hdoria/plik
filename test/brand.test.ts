@@ -149,6 +149,42 @@ describe('the product manifest (config/product.json)', () => {
     expect(() => parseProduct({ ...product, appId: 'x' })).toThrow(/appId is not a field/)
     expect(() => parseProduct({ ...product, icons: { ...product.icons, web: '../secret.png' } })).toThrow(/icons.web/)
   })
+
+  const publisher = { supportUrl: 'https://app.example/help', supportEmail: 'app@app.example', privacyUrl: 'https://app.example/privacy', answerHours: 48 }
+
+  it('takes who publishes the phone apps, whole, in part or left out', () => {
+    const empty = { supportUrl: '', supportEmail: '', privacyUrl: '', answerHours: 0 }
+    expect(parseProduct({ ...product, publisher }).publisher).toStrictEqual(publisher)
+    expect(parseProduct({ ...product, publisher: { privacyUrl: publisher.privacyUrl } }).publisher).toStrictEqual({ ...empty, privacyUrl: publisher.privacyUrl })
+    expect(parseProduct({ ...product, publisher: undefined }).publisher).toStrictEqual(empty)
+    expect(parseProduct({ ...product, publisher: { ...publisher, answerHours: 720 } }).publisher.answerHours).toBe(720)
+  })
+
+  it.each([
+    ['supportUrl', 'http://app.example/help'],
+    ['supportUrl', 'https://ana:secret@app.example/'],
+    ['privacyUrl', 'data:text/html,hello'],
+    ['privacyUrl', 7],
+    ['privacyUrl', 'https://app.example/política'],
+    ['supportUrl', 'https://app.example'],
+    ['supportEmail', 'app@app.example\nbcc:eve@evil.example'],
+    ['supportEmail', `${'a'.repeat(60)}@${'b'.repeat(190)}.example`],
+    ['answerHours', 721],
+    ['answerHours', -1],
+    ['answerHours', 1.5],
+    ['answerHours', '48'],
+    ['phone', '+1 555 0100']
+  ])('refuses a publisher whose %s is %j', (field, value) => {
+    expect(() => parseProduct({ ...product, publisher: { ...publisher, [field]: value } })).toThrow(new RegExp(`publisher\\.${field} `, 'u'))
+  })
+
+  it('says how an address is to be written', () => {
+    expect(() => parseProduct({ ...product, publisher: { supportUrl: 'https://App.example' } })).toThrow(/publisher\.supportUrl must be written as https:\/\/app\.example\/$/u)
+  })
+
+  it('refuses a promise of an answer with nobody to write to', () => {
+    expect(() => parseProduct({ ...product, publisher: { privacyUrl: publisher.privacyUrl, answerHours: 48 } })).toThrow(/publisher\.answerHours promises/u)
+  })
 })
 
 describe("the packages' configuration", () => {

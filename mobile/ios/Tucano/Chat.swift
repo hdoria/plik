@@ -549,6 +549,7 @@ struct MessageRow: View, Equatable {
     @Environment(Store.self) private var store
     @Environment(\.openURL) private var openURL
     @State private var allSources = false
+    @State private var unsent: Help.Report? // a report that no e-mail took
 
     // Redrawn by its parent only when what it shows changed.
     nonisolated static func == (a: MessageRow, b: MessageRow) -> Bool {
@@ -594,12 +595,18 @@ struct MessageRow: View, Equatable {
                 Button("Copiar", systemImage: "doc.on.doc") { UIPasteboard.general.string = text }
                 KeepInWiki(message: message)
             }
-            // Something an agent or someone else said that shouldn't be there: an e-mail to us.
+            // Something an agent or someone else said that shouldn't be there: to whoever answers for this server.
             if let author = reportable {
-                Button("Denunciar", systemImage: "flag", role: .destructive) {
-                    openURL(Help.report(message, by: author, server: store.server.name))
-                }
+                Button("Denunciar", systemImage: "flag", role: .destructive) { send(Help.report(message, by: author, server: store.server)) }
             }
+        }
+        .modifier(UnsentReport(report: $unsent))
+    }
+
+    private func send(_ report: Help.Report) {
+        guard let mail = report.mail else { return unsent = report }
+        openURL(mail) { opened in
+            if !opened { unsent = report }
         }
     }
 

@@ -22,7 +22,7 @@ const tuca = new Agent({ id: 'tuca', name: 'Tuca', kind: 'tuca', color: 'amber' 
 const ana = new Person({ id: 'p1', name: 'Ana Lúcia' });
 
 const sample = `# Um título
-Um parágrafo com **negrito**, *itálico*, \`código\`, ~~riscado~~ e um [link](https://tucano.sh).
+Um parágrafo com **negrito**, *itálico*, \`código\`, ~~riscado~~ e um [link](https://acme.example).
 - um item
 1. primeiro
 > uma citação

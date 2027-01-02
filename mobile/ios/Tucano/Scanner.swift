@@ -117,7 +117,7 @@ struct Scanner: View {
                   "**No computador:** Configurações › Celular › Seu iPhone › Conectar meu iPhone. Deixe o iPhone no mesmo Wi-Fi.")
                 .padding(.top, 14)
             spot("globe", tint: Theme.actionText, fill: Theme.accentSoft,
-                  "**Num servidor ou no Tucano Pro:** entre no navegador (no Pro, pelo link do e-mail de boas-vindas) e abra Configurações › Pessoas › Conectar um celular.")
+                  "**Num servidor:** entre no navegador e abra Configurações › Pessoas › Conectar um celular.")
                 .padding(.top, 12)
             if let paste {
                 Button(action: paste) { Label("Colar um link", systemImage: "link") }

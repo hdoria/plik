@@ -486,8 +486,7 @@ private struct WelcomeHero: View {
     }
 }
 
-/// "Ainda não tenho…": where one comes from. No prices and no buying here (App Store 3.1.1):
-/// what each way is, and the site.
+/// "Ainda não tenho…": where one comes from, and what each way is. No prices and no buying here (App Store 3.1.1).
 private struct NoTucanoSheet: View {
     @Environment(\.dismiss) private var dismiss
 
@@ -508,19 +507,12 @@ private struct NoTucanoSheet: View {
                 row("cloud", tint: Theme.actionText, fill: Theme.accentSoft,
                     String(localized: "Na nuvem"),
                     String(localized: "Toque em Entrar com e-mail e use o endereço confirmado no seu espaço."))
-                row("envelope", tint: Theme.actionText, fill: Theme.accentSoft,
-                    String(localized: "Tucano Pro"),
-                    String(localized: "A gente hospeda o seu Tucano. Entre nele pelo link do e-mail de boas-vindas, no navegador, e abra Configurações › Pessoas › Conectar um celular. Aí é só ler o QR."))
                 row("desktopcomputer", tint: Theme.text2, fill: Theme.sunk,
                     String(localized: "No seu computador ou servidor"),
                     String(localized: "Instale \(BrandNames.shared.product) e abra Configurações › Celular › Seu iPhone › Conectar meu iPhone. Num servidor, é em Configurações › Pessoas › Conectar um celular. Aí é só ler o QR."))
             }
             .padding(.top, 26)
             Spacer(minLength: 20)
-            Link(destination: URL(string: "https://tucano.sh")!) {
-                Label("Conhecer o Tucano em tucano.sh", systemImage: "arrow.up.right")
-            }
-            .buttonStyle(.soft)
         }
         .padding(.horizontal, 24).padding(.top, 14).padding(.bottom, 20)
         .fillsOrScrolls()

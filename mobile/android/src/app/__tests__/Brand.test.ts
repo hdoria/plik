@@ -4,17 +4,23 @@ import { join } from "node:path";
 import { createElement } from "react";
 import { beforeEach, describe, expect, test, vi } from "vitest";
 
+import type { Said } from "../../core/Brand";
+import { NO_CONTACT } from "../../core/Contact";
+import type { Contact } from "../../core/Contact";
 import { clearScreen, onScreen } from "../../screens/__tests__/onScreen";
-import { brand, loadBrands, useBrandName, useServerBrand } from "../Brand";
-import { Help } from "../Help";
+import {
+  brand,
+  loadBrands,
+  useBrandName,
+  useContact,
+  useServerBrand,
+} from "../Brand";
 import { eraseOffline } from "../Offline";
 import type { Store } from "../Store";
 import { storage } from "./phone";
 
-/** What each server answers about its name, by its address, when the test lets it. */
-const asked = vi.hoisted(
-  () => new Map<string, (name: string | null) => void>()
-);
+/** What each server answers about itself, by its address, when the test lets it. */
+const asked = vi.hoisted(() => new Map<string, (said: Said | null) => void>());
 
 vi.mock("react", async (original) => ({
   ...(await original<object>()),
@@ -31,7 +37,7 @@ vi.mock("../ExportFile", () => ({ eraseExports: () => null }));
 vi.mock("../Links", () => ({ Links: { setAppearance: () => null } }));
 vi.mock("../../core/Brand", async (original) => ({
   ...(await original<object>()),
-  readBrandName: async (origin: string) =>
+  readBrand: async (origin: string) =>
     await new Promise((answer) => {
       asked.set(origin, answer);
     }),
@@ -60,13 +66,27 @@ const shown = (server?: Opened): string => {
   );
   return Name();
 };
-const answer = async (id: string, name: string | null): Promise<void> => {
-  asked.get(`https://${id}.test`)?.(name);
+/** What a screen of this server says of who answers there. */
+const answers = (id: string): Contact | null => {
+  const Screen = (): Contact | null => useContact(id);
+  return Screen();
+};
+const answer = async (
+  id: string,
+  name: string,
+  contact = NO_CONTACT
+): Promise<void> => {
+  asked.get(`https://${id}.test`)?.({ contact, name });
   await new Promise((done) => {
     setTimeout(done);
   });
 };
 const ONE = "app:brand-one";
+const HELP: Contact = {
+  email: "help@acme.example",
+  page: "https://help.acme.example/",
+  privacy: "/brand/legal/privacy",
+};
 
 beforeEach(() => {
   clearScreen();
@@ -132,19 +152,53 @@ describe("with a server open", () => {
   });
 });
 
-test("an e-mail about a problem says the name of the server that is open", async () => {
-  expect(decodeURIComponent(Help.contact)).toContain(
-    `subject=${brand.product} no Android`
-  );
-  shown({ id: "one", phase: "live" });
-  await answer("one", "Acme Works");
-  expect(decodeURIComponent(Help.contact)).toContain(
-    "subject=Acme Works no Android"
-  );
-  const report = Help.report({ id: "m1", text: "Oi" }, "Lia", "acme.test");
-  expect(decodeURIComponent(report)).toMatch(
-    /subject=Denúncia: uma mensagem em Acme Works&body=[^]*\nServidor: acme\.test\n/u
-  );
+describe("who answers on a server", () => {
+  test("stays on the phone for when there is no network, and is checked when it is read", async () => {
+    shown({ id: "one", phase: "live" });
+    await answer("one", "Acme Works", HELP);
+    expect(answers("one")).toStrictEqual(HELP);
+    expect(storage.get("app:contact-one")).toBe(
+      '{"legal":{"privacy":"/brand/legal/privacy"},"support":{"email":"help@acme.example","url":"https://help.acme.example/"}}'
+    );
+    storage.set("app:contact-two", '{"support":{"email":"a@b.example\\n"}}');
+    storage.set("app:contact-one", '{"support":{"email":"new@acme.example"}}');
+    await loadBrands(["one", "two"]);
+    shown({ id: "two", phase: "offline" });
+    expect(answers("two")).toStrictEqual(NO_CONTACT);
+    shown({ id: "one", phase: "offline" });
+    expect(answers("one")).toStrictEqual({
+      ...NO_CONTACT,
+      email: "new@acme.example",
+    });
+  });
+
+  test("is unknown for a name kept by an older version of the app", async () => {
+    storage.set(ONE, "Acme Works");
+    await loadBrands(["one"]);
+    expect(shown({ id: "one", phase: "offline" })).toBe("Acme Works");
+    expect(answers("one")).toBeNull();
+  });
+
+  test("is never shown on another server's screen", async () => {
+    shown({ id: "one", phase: "live" });
+    await answer("one", "Acme Works", HELP);
+    shown({ id: "two", phase: "live" });
+    expect([answers("one"), answers("two")]).toStrictEqual([
+      null,
+      null,
+    ]);
+  });
+
+  test("goes with the access, and doesn't come back with an answer on its way", async () => {
+    shown({ id: "one", phase: "live" });
+    await answer("one", "Acme Works", HELP);
+    shown({ id: "one", phase: "offline" });
+    shown({ id: "one", phase: "live" });
+    eraseOffline("one");
+    await answer("one", "Acme Works", HELP);
+    expect(answers("one")).toBeNull();
+    expect([...storage.keys()]).toStrictEqual([]);
+  });
 });
 
 describe("a server forgotten", () => {

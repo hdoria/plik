@@ -402,6 +402,7 @@ struct MoreScreen: View {
     @State private var full = false
     @State private var diagnostics = false
     @State private var editingMe = false
+    @State private var unopened: String? // where a line of help leads, when no app on the phone opened it
     @AppStorage("appearance") private var appearance = "system"
     @AppStorage(blackKey) private var black = false
 
@@ -499,14 +500,7 @@ struct MoreScreen: View {
                         }
                     }
                 }
-                VStack(alignment: .leading, spacing: 8) {
-                    group {
-                        Link(destination: Help.support) { row(String(localized: "Ajuda e suporte"), "questionmark.circle.fill", "", trailing: "arrow.up.forward") }
-                        Link(destination: Help.privacy) { row(String(localized: "Política de privacidade"), "hand.raised.fill", "", trailing: "arrow.up.forward") }
-                        Link(destination: Help.contact) { row(String(localized: "Denunciar um problema"), "flag.fill", "", trailing: "arrow.up.forward") }
-                    }
-                    footnote("Pra denunciar uma resposta ou mensagem, toque e segure nela. A gente responde em até 24 horas.")
-                }
+                whoAnswers
                 VStack(alignment: .leading, spacing: 8) {
                     group {
                         Button { full = true } label: { row(String(localized: "Página completa"), "macwindow", "", trailing: "chevron.right") }
@@ -587,6 +581,31 @@ struct MoreScreen: View {
         VStack(spacing: 0) { content() }
             .padding(.vertical, 6)
             .background(Theme.panel, in: RoundedRectangle(cornerRadius: 26, style: .continuous))
+    }
+
+    /// Help, the privacy policy and a way to report something, each while there is somewhere for it to go.
+    private var whoAnswers: some View {
+        let ways = BrandNames.shared.ways(for: store.server)
+        let support = Help.support(ways), problem = Help.problem(ways)
+        return VStack(alignment: .leading, spacing: 8) {
+            if support != nil || ways.privacy != nil {
+                group {
+                    if let support { Button { reach(support, ways) } label: { row(String(localized: "Ajuda e suporte"), "questionmark.circle.fill", "", trailing: "arrow.up.forward") } }
+                    if let privacy = ways.privacy { Link(destination: privacy) { row(String(localized: "Política de privacidade"), "hand.raised.fill", "", trailing: "arrow.up.forward") } }
+                    if let problem { Button { reach(problem, ways) } label: { row(String(localized: "Denunciar um problema"), "flag.fill", "", trailing: "arrow.up.forward") } }
+                }
+            }
+            if let hours = ways.answerHours {
+                footnote("Pra denunciar uma resposta ou mensagem, toque e segure nela. A gente responde em até \(hours) horas.")
+            } else {
+                footnote("Pra denunciar uma resposta ou mensagem, toque e segure nela.")
+            }
+        }
+        .modifier(UnopenedPlace(address: $unopened))
+    }
+
+    private func reach(_ place: URL, _ ways: Ways) {
+        Task { unopened = await Help.reach(place, ways) }
     }
 
     private func footnote(_ text: LocalizedStringKey) -> some View {

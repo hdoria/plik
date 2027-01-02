@@ -87,8 +87,8 @@ writeFileSync(join(out, 'ai-catalog.json'), readFileSync(join(resources, 'ai-cat
 // The services that can be connected, as the page offers them (test/mobile-connector-catalog.test.ts, at the root).
 writeFileSync(join(out, 'connector-catalog.json'), readFileSync(join(resources, 'connector-catalog.json'), 'utf8'));
 
-// The name the app says before any server gives its own (src/app/Brand.ts).
-const { displayName } = readJSON(join(root, '..', 'config', 'product.json'));
-writeFileSync(join(out, 'product.json'), JSON.stringify({ displayName }) + '\n');
+// The name the app says before any server gives its own (src/app/Brand.ts), and who publishes it (src/app/Help.ts).
+const { displayName, publisher } = readJSON(join(root, '..', 'config', 'product.json'));
+writeFileSync(join(out, 'product.json'), JSON.stringify({ displayName, publisher }) + '\n');
 
 console.log(`strings: ${Object.keys(en).length} English, ${Object.keys(ptPlurals).length} Portuguese plurals; avatar.js ${script.length} chars, ${Array.isArray(avatars) ? avatars.length : 0} characters`);

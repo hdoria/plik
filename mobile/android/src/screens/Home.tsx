@@ -6,7 +6,6 @@ import {
   AppState,
   BackHandler,
   Easing,
-  Linking,
   PanResponder,
   Platform,
   Pressable,
@@ -829,7 +828,7 @@ function HeroFace({ color, size, rotation, left, top, float }: { color: string; 
   )
 }
 
-/** "Ainda não tenho…": where one comes from. What each way is, and the site. */
+/** "Ainda não tenho…": where one comes from, and what each way is. */
 function NoTucanoSheet({ onDismiss }: { onDismiss: () => void }) {
   const T = useTheme()
   const close = t('Fechar')
@@ -858,13 +857,6 @@ function NoTucanoSheet({ onDismiss }: { onDismiss: () => void }) {
             text={t('Toque em Entrar com e-mail e use o endereço confirmado no seu espaço.')}
           />
           <WayRow
-            icon={Icons.MailOutline}
-            tint={T.actionText}
-            fill={T.accentSoft}
-            title={t('Tucano Pro')}
-            text={t('A gente hospeda o seu Tucano. Entre nele pelo link do e-mail de boas-vindas, no navegador, e abra Configurações › Pessoas › Conectar um celular. Aí é só ler o QR.')}
-          />
-          <WayRow
             icon={Icons.Computer}
             tint={T.text2}
             fill={T.sunk}
@@ -872,15 +864,6 @@ function NoTucanoSheet({ onDismiss }: { onDismiss: () => void }) {
             text={t('Instale %@ e abra Configurações › Celular › Seu iPhone › Conectar meu iPhone. Num servidor, é em Configurações › Pessoas › Conectar um celular. Aí é só ler o QR.', brand.product)}
           />
         </View>
-        <View style={{ height: 32 }} />
-        <SoftButton
-          title={t('Conhecer o Tucano em tucano.sh')}
-          style={{ alignSelf: 'stretch' }}
-          icon={Icons.NorthEast}
-          onClick={() => {
-            void Linking.openURL('https://tucano.sh').catch(() => {})
-          }}
-        />
       </ScrollView>
     </Sheet>
   )

@@ -51,6 +51,7 @@ vi.mock('react-native', () => ({
 }))
 vi.mock('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => ({}) }))
 vi.mock('react-native-webview', () => ({ default: 'WebView' }))
+vi.mock('expo-clipboard', () => ({}))
 vi.mock('expo-image', () => named('Image'))
 vi.mock('expo-crypto', () => import('../../app/__tests__/phone'))
 vi.mock('expo-file-system', () => import('../../app/__tests__/phone'))

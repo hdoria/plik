@@ -16,6 +16,10 @@ export interface ProductManifest {
   // build carries them under their own file name.
   icons: { app: string; web: string; favicon: string }
   basedOn: { name: string; license: string; url: string }
+  // Who publishes the phone apps, for the people of a server that gives no contact or privacy policy of its own
+  // (docs/branding.md#who-answers). Empty, and the app sends them nowhere. answerHours: within how many hours it promises
+  // an answer, or 0 for no promise.
+  publisher: { supportUrl: string; supportEmail: string; privacyUrl: string; answerHours: number }
 }
 
 export class ProductManifestError extends Error {
@@ -50,10 +54,66 @@ export function displayNameProblem(value: unknown, field: string, max: number): 
 const PUBLIC_ICON = /^src\/renderer\/public\/[a-z0-9-]+\.png$/
 const ICON = /^[a-z0-9_./-]+\.(png|icns)$/
 
+// The addresses a publisher or a company gives for people to reach it: a page and an e-mail. A server checks those of its
+// brand by the same rules (brand.ts), and the phone apps repeat them for what a server says (mobile/contact-cases.json).
+const EMAIL = /^[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+$/u
+export const safeEmail = (value: unknown): string | undefined => (typeof value === 'string' && value.length <= 254 && EMAIL.test(value) ? value : undefined)
+
+// An https address with no credentials in it, at most 300 characters.
+export function safeHttps(value: unknown): string | undefined {
+  if (typeof value !== 'string' || value.length > 300 || /[\s"'<>\\`]/u.test(value)) {
+    return undefined
+  }
+  try {
+    const url = new URL(value)
+    return url.protocol === 'https:' && url.username === '' && url.password === '' && url.hostname !== '' ? url.href : undefined
+  } catch {
+    return undefined
+  }
+}
+
+const MOST_HOURS = 720
+const isPromise = (value: unknown): value is number => typeof value === 'number' && Number.isInteger(value) && value >= 0 && value <= MOST_HOURS
+const PUBLISHER_FIELDS = new Set(['supportUrl', 'supportEmail', 'privacyUrl', 'answerHours'])
+
+// The phone apps read the address as it is written here, and take only one that needs no tidying.
+function publisherPage(field: string, value: unknown, problems: string[]): string {
+  const url = value === '' ? '' : safeHttps(value)
+  if (url === undefined) {
+    problems.push(`publisher.${field} must be empty or an https address without a user or password`)
+  } else if (url !== value) {
+    problems.push(`publisher.${field} must be written as ${url}`)
+  }
+  return url ?? ''
+}
+
+function parsePublisher(raw: unknown, problems: string[]): ProductManifest['publisher'] {
+  const given: { supportUrl?: unknown; supportEmail?: unknown; privacyUrl?: unknown; answerHours?: unknown } = typeof raw === 'object' && raw !== null ? raw : {}
+  const { supportEmail = '', answerHours = 0 } = given
+  for (const key of Object.keys(given)) {
+    if (!PUBLISHER_FIELDS.has(key)) {
+      problems.push(`publisher.${key} is not a field of the product manifest`)
+    }
+  }
+  const supportUrl = publisherPage('supportUrl', given.supportUrl ?? '', problems)
+  const privacyUrl = publisherPage('privacyUrl', given.privacyUrl ?? '', problems)
+  const email = supportEmail === '' ? '' : safeEmail(supportEmail)
+  if (email === undefined) {
+    problems.push('publisher.supportEmail must be empty or an e-mail address')
+  }
+  const hours = isPromise(answerHours) ? answerHours : undefined
+  if (hours === undefined) {
+    problems.push(`publisher.answerHours must be a whole number of hours, up to ${MOST_HOURS}, or 0 for no promise`)
+  } else if (hours > 0 && supportUrl === '' && email === '') {
+    problems.push('publisher.answerHours promises an answer, so it needs supportEmail or supportUrl')
+  }
+  return { supportUrl, supportEmail: email ?? '', privacyUrl, answerHours: hours ?? 0 }
+}
+
 export function parseProduct(raw: unknown): ProductManifest {
   const problems: string[] = []
   const o = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>
-  const known = new Set(['displayName', 'shortName', 'server', 'icons', 'basedOn'])
+  const known = new Set(['displayName', 'shortName', 'server', 'icons', 'basedOn', 'publisher'])
   for (const key of Object.keys(o)) if (!known.has(key)) problems.push(`${key} is not a field of the product manifest`)
   const name = displayNameProblem(o['displayName'], 'displayName', 40)
   if (name) problems.push(name)
@@ -73,13 +133,16 @@ export function parseProduct(raw: unknown): ProductManifest {
   const based = (o['basedOn'] ?? {}) as Record<string, unknown>
   if (typeof based['name'] !== 'string' || !based['name'] || typeof based['license'] !== 'string' || !based['license'] || typeof based['url'] !== 'string' || !/^https:\/\/[^\s"<>]+$/.test(based['url']))
     problems.push('basedOn needs the name, license and https address of the project this builds on')
+  const { publisher: given } = o
+  const publisher = parsePublisher(given, problems)
   if (problems.length) throw new ProductManifestError(problems)
   return {
     displayName: o['displayName'] as string,
     shortName: o['shortName'] as string,
     server: typeof server === 'string' ? server : '',
     icons: { app: icons['app'] as string, web: icons['web'] as string, favicon: icons['favicon'] as string },
-    basedOn: { name: based['name'] as string, license: based['license'] as string, url: based['url'] as string }
+    basedOn: { name: based['name'] as string, license: based['license'] as string, url: based['url'] as string },
+    publisher
   }
 }
 

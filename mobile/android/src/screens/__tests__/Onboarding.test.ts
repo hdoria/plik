@@ -11,6 +11,9 @@ const phone = vi.hoisted(() => ({
   // The last to ask for it comes first, and the ones before only when it doesn't take it.
   back: (): boolean => phone.backs.findLast((back) => back()) !== undefined,
   backs: [] as (() => boolean)[],
+  /** What the phone was asked to open. */
+  opened: [] as string[],
+  policy: null as string | null,
   store: {} as Record<string, unknown>,
 }));
 const named = vi.hoisted(
@@ -54,7 +57,12 @@ vi.mock("react-native", () => {
       addListener: () => ({ remove: () => null }),
       dismiss: () => null,
     },
-    Linking: {},
+    Linking: {
+      openURL: async (url: string) => {
+        await Promise.resolve();
+        phone.opened.push(url);
+      },
+    },
     Platform: { OS: "android" },
     StyleSheet: { create: (styles: unknown) => styles },
   };
@@ -64,7 +72,9 @@ vi.mock("react-native-safe-area-context", () => ({
 }));
 vi.mock("react-native-svg", () => ({ default: "Svg", Rect: "Rect" }));
 vi.mock("expo-haptics", () => ({}));
-vi.mock("../../app/Help", () => ({ Help: {} }));
+vi.mock("../../app/Help", () => ({
+  useWays: () => ({ privacy: phone.policy }),
+}));
 vi.mock("../../app/Store", () => ({ useStore: () => phone.store }));
 vi.mock("../../ui/Components", () =>
   named("AgentFace", "FaceStack", "PersonFace")
@@ -156,6 +166,8 @@ beforeEach(() => {
   said = [];
   done = vi.fn<() => void>();
   phone.about = null;
+  phone.opened = [];
+  phone.policy = null;
   phone.store = {
     agents: [],
     arrival: { agentIds: [], byId: null },
@@ -278,6 +290,20 @@ describe("the first opening", () => {
       "Mia Prado",
     ]);
     expect(left.map(([step]) => step)).toStrictEqual(["found", "deal", "you"]);
+  });
+});
+
+describe("the policy in the agreement", () => {
+  const POLICY = "Ler a política de privacidade";
+  const says = async (): Promise<boolean> =>
+    (await shown()).some(({ props }) => props.children === POLICY);
+
+  test("opens the one there is, and isn't offered with none", async () => {
+    await tap(FOUND);
+    await expect(says()).resolves.toBe(false);
+    phone.policy = "https://acme.example/brand/legal/privacy";
+    await tap(POLICY);
+    expect(phone.opened).toStrictEqual([phone.policy]);
   });
 });
 

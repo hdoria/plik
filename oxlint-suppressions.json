@@ -31452,7 +31452,7 @@
       "count": 1
     },
     "curly": {
-      "count": 36
+      "count": 32
     },
     "import/consistent-type-specifier-style": {
       "count": 1
@@ -31473,10 +31473,10 @@
       "count": 1
     },
     "require-unicode-regexp": {
-      "count": 10
+      "count": 8
     },
     "typescript/dot-notation": {
-      "count": 37
+      "count": 32
     },
     "typescript/no-non-null-assertion": {
       "count": 5

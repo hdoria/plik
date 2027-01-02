@@ -8,6 +8,7 @@ import { forgetForms, protectedForms } from "../../app/Secrets";
 import { FormDrafts } from "../../core/FormDrafts";
 import { brand, spaceName } from "../../app/Brand";
 import { Servers } from "../../app/Servers";
+import { NO_CONTACT } from "../../core/Contact";
 import { Http } from "../../core/Http";
 import { Home } from "../Home";
 import { clearScreen, onScreen } from "./onScreen";
@@ -85,11 +86,13 @@ vi.mock("../../ui/Design", () => ({
   BigField: "BigField",
   Headline: "Headline",
   Icon: "Icon",
+  IconTile: "IconTile",
   Icons: {},
   QuietButton: "QuietButton",
   SoftButton: "SoftButton",
 }));
 vi.mock("../../ui/Scaffolds", () => ({
+  Sheet: "Sheet",
   TopBar: "TopBar",
   BarAction: "BarAction",
   useKeyboardHeight: () => 0,
@@ -105,6 +108,7 @@ vi.mock("../Join", () => ({ InviteSheet: "InviteSheet" }));
 vi.mock("../StartPieces", () => ({
   ProductOnBlob: "ProductOnBlob",
   ProductTile: "ProductTile",
+  pullUp: () => ({}),
   reduceMotion: () => true,
 }));
 vi.mock("../StartScanner", () => ({ StartScanner: "StartScanner" }));
@@ -217,7 +221,10 @@ it("signs in from Welcome, saves two spaces securely, switches after restart and
   expect(active.token).toBe(second);
   const old = servers.at(west.origin);
   if (!old) throw new Error("missing space");
-  await brand.renew(old.id, async () => "Server identity");
+  await brand.renew(old.id, async () => ({
+    name: "Server identity",
+    contact: NO_CONTACT,
+  }));
   const here = servers.at(east.origin)!;
   const forms = protectedForms(here.id);
   forms.write("pending");
@@ -242,6 +249,34 @@ it("signs in from Welcome, saves two spaces securely, switches after restart and
   expect(spaceName(existing.id)).toBeNull();
   expect([...vault.values()].sort()).toEqual(["", second]);
   expect(replies).toEqual([]);
+});
+
+it("tells who has no space yet of the two ways to one, and sends them to no site", async () => {
+  const servers = await Servers.load();
+  const home = () => onScreen(createElement(Home, { servers }));
+  home();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  const welcome = home();
+  welcome
+    .find(({ props }) => props.title?.startsWith("Ainda não tenho"))
+    ?.props.onClick?.();
+  const sheet = home().filter((piece) =>
+    piece.within.some(({ type }) => type === "Sheet")
+  );
+  expect(
+    sheet.flatMap(({ type, props }) => (type === "Text" ? [props.children] : []))
+  ).toEqual([
+    "Na nuvem",
+    "Toque em Entrar com e-mail e use o endereço confirmado no seu espaço.",
+    "No seu computador ou servidor",
+    expect.stringContaining("Aí é só ler o QR."),
+  ]);
+  // Nothing to tap but the × that closes it.
+  expect(
+    sheet.flatMap(({ props }) =>
+      props.onPress || props.onClick ? [props.accessibilityLabel] : []
+    )
+  ).toEqual(["Fechar"]);
 });
 
 const index = "servers.list";

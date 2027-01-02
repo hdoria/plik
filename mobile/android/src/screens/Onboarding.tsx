@@ -21,7 +21,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { Agent, Person } from '../core/Models';
 import { arrivalPeople, arrivalTeam, type OpeningStep, limited, openingGoes, openingSteps, teamSays } from '../core/Preferences';
 import { parseURI } from '../core/URI';
-import { Help } from '../app/Help';
+import { useWays } from '../app/Help';
 import { type Phase, useStore } from '../app/Store';
 import { AgentFace, FaceStack, PersonFace } from '../ui/Components';
 import { BigButton, Field, Headline, Icon, Icons, QuietButton, type Capitalization, type IconName, type ImeAction } from '../ui/Design';
@@ -395,20 +395,23 @@ function FoundRow({ title, detail, children }: { title: string; detail: string; 
 /** What goes to the AI providers, who decides, and the respect: the agreement before the tabs. */
 function DealStep({ back, step, of, agree, decline }: { back: (() => void) | null; step: number; of: number; agree: () => void; decline: () => void }) {
   const T = useTheme();
+  const { privacy } = useWays(useStore().server);
   return (
     <StepFrame
       bar={<OnboardingBar back={back} step={step} of={of} />}
       bottom={
         <>
-          <Pressable
-            onPress={() => {
-              void Linking.openURL(Help.privacy).catch(() => {});
-            }}
-            accessibilityRole="button"
-            style={{ minHeight: 44, paddingHorizontal: 8, paddingBottom: 2, alignItems: 'center', justifyContent: 'center' }}
-          >
-            <Text style={[body(14, 'semibold'), { color: T.actionText }]}>{t('Ler a política de privacidade')}</Text>
-          </Pressable>
+          {privacy !== null ? (
+            <Pressable
+              onPress={() => {
+                void Linking.openURL(privacy).catch(() => {});
+              }}
+              accessibilityRole="button"
+              style={{ minHeight: 44, paddingHorizontal: 8, paddingBottom: 2, alignItems: 'center', justifyContent: 'center' }}
+            >
+              <Text style={[body(14, 'semibold'), { color: T.actionText }]}>{t('Ler a política de privacidade')}</Text>
+            </Pressable>
+          ) : null}
           <BigButton title={t('Combinado, continuar')} onClick={agree} />
           <QuietButton title={t('Agora não')} onClick={decline} />
         </>
