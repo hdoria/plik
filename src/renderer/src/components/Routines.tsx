@@ -57,7 +57,7 @@ import {
   windowless
 } from '../store'
 import { useAgentsOff } from '../agents-off'
-import { allowedRoutine, choiceLabel, dmWithAgent, holdsFormDraft, leftOfRoutine, openedRoutine, revisedPoll, routineNow, saveForm, saveWarning, settledRoutine, useFormDraft, useSaveChoice, wentWithOther, wordsOfRoutine } from '../form-drafts'
+import { allowedRoutine, choiceLabel, dmWithAgent, emptyPoll, holdsFormDraft, leftOfRoutine, openedRoutine, revisedPoll, routineNow, saveForm, saveWarning, settledRoutine, useFormDraft, useSaveChoice, wentWithOther, wordsOfRoutine } from '../form-drafts'
 import type { RoutineAsked as Draft, RoutineDraft } from '../form-drafts'
 import { dropRepeats } from '../held-key'
 import { useAgentAccess, useBoardReplies } from '../postgres-agents'
@@ -1230,6 +1230,12 @@ function readArgs(value: string): Record<string, unknown> | string {
   }
 }
 
+function suggestedPollTool(connector: State['connectors'][number] | undefined, previous?: string): string {
+  const tools = connector?.tools.filter((x) => x.cls === 'read' && x.enabled) ?? []
+  const tool = tools.find((x) => x.name === previous) ?? tools.find((x) => /list|search/.test(x.name)) ?? tools[0]
+  return tool?.name ?? ''
+}
+
 function RoutineForm({ access, kept, onChange, onClose }: { access: Access; kept: RoutineDraft; onChange: (d: RoutineDraft) => void; onClose: () => void }): ReactNode {
   const { input: draft, sent, unanswered } = kept
   const { pg, agents, conversations, admin, you, available } = access
@@ -1337,19 +1343,28 @@ function RoutineForm({ access, kept, onChange, onClose }: { access: Access; kept
   const [argsText, setArgsText] = useState(t?.kind === 'poll' ? JSON.stringify(t.args, null, 1) : '{}')
   const [preview, setPreview] = useState<string | null>(null)
   const pollTrigger = (patch: Partial<Extract<Trigger, { kind: 'poll' }>> = {}): Trigger => {
-    const c = connectors.find((x) => x.id === (patch.connectorId ?? (t?.kind === 'poll' ? t.connectorId : ''))) ?? connectors[0]
-    const tools = c?.tools.filter((x) => x.cls === 'read' && x.enabled) ?? []
     const prev = t?.kind === 'poll' ? t : undefined
-    const tool = tools.some((x) => x.name === (patch.tool ?? prev?.tool)) ? (patch.tool ?? prev!.tool) : (tools.find((x) => /list|search/.test(x.name))?.name ?? tools[0]?.name ?? '')
-    return revisedPoll(kept, { kind: 'poll', connectorId: c?.id ?? '', tool, args: prev?.args ?? {}, everyMinutes: prev?.everyMinutes ?? 5, ...patch, ...(patch.connectorId ? { tool } : {}) })
+    // Only a new poll or an explicit connector change can suggest a tool.
+    // A restored poll with missing settings needs both choices from the person.
+    const keepConnector = prev?.connectorId !== '' && patch.connectorId === undefined
+    if (prev && (keepConnector || (kept.needsPollSetup === true && !prev.tool))) {
+      return revisedPoll(kept, { ...prev, ...patch })
+    }
+    const { args = {}, everyMinutes = 5 } = prev ?? {}
+    const c = patch.connectorId === undefined ? connectors[0] : connectors.find((x) => x.id === patch.connectorId)
+    const tool = suggestedPollTool(c, prev?.tool)
+    return revisedPoll(kept, { kind: 'poll', connectorId: c?.id ?? '', tool, args, everyMinutes: patch.everyMinutes ?? everyMinutes })
   }
   const hadTrigger = useWayBack<Trigger | undefined>()
   const startOn = (k: 'clock' | Trigger['kind']): Trigger | undefined => {
     const had = hadTrigger(t?.kind ?? 'clock', t, k)
     // Left before there was a connector to read, it had nothing: there may be one by now.
-    const empty = had?.kind === 'poll' && had.connectorId === ''
+    const empty = had?.kind === 'poll' && had.connectorId === '' && kept.needsPollSetup !== true
     if (k === 'clock' || (had && !empty)) {
       return had
+    }
+    if (k === 'poll' && kept.needsPollSetup === true) {
+      return emptyPoll()
     }
     return k === 'poll' ? pollTrigger() : k === 'quiet' ? { kind: 'quiet', minutes: 30 } : { kind: 'webhook', token: '' }
   }

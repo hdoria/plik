@@ -22584,7 +22584,7 @@
       "count": 71
     },
     "typescript/no-non-null-assertion": {
-      "count": 12
+      "count": 11
     },
     "typescript/no-unnecessary-type-assertion": {
       "count": 4
@@ -22596,7 +22596,7 @@
       "count": 3
     },
     "typescript/strict-boolean-expressions": {
-      "count": 65
+      "count": 64
     },
     "typescript/strict-void-return": {
       "count": 4

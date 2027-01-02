@@ -91,6 +91,8 @@ type RoutineOrigin = Pick<RoutineInput, "agentId" | "conversationId">;
 export interface RoutineDraft extends Draft<RoutineAsked> {
   // Incomplete JSON is still an edit. Connector arguments stay in memory only.
   invalidArgs?: boolean;
+  // A restored poll whose connector and tool must be chosen again.
+  needsPollSetup?: boolean;
   // The source of an edit or a copy, even after the form is pointed elsewhere.
   origin?: RoutineOrigin;
   // Of the words in `sent`, the ones that may have been saved: each goes in as
@@ -652,6 +654,10 @@ function triggerMode(trigger: Trigger | undefined) {
   return trigger && { kind: trigger.kind };
 }
 
+export function emptyPoll(): Poll {
+  return { kind: "poll", args: {}, connectorId: "", everyMinutes: 5, tool: "" };
+}
+
 function readTrigger(mode: unknown): Pick<RoutineInput, "trigger"> {
   if (onPostgres() || !isObject(mode)) {
     return {};
@@ -669,12 +675,8 @@ function readTrigger(mode: unknown): Pick<RoutineInput, "trigger"> {
   if (mode.kind === "poll") {
     return {
       trigger: {
-        kind: "poll",
+        ...emptyPoll(),
         revision: pollRevision(mode.revision) ?? undefined,
-        args: {},
-        connectorId: "",
-        everyMinutes: 5,
-        tool: "",
       },
     };
   }
@@ -705,6 +707,7 @@ function readRoutine(v: unknown): RoutineDraft | null {
   return {
     ...rest,
     ...readOrigin(v.origin),
+    needsPollSetup: v.needsPollSetup === true,
     // One kept without them doesn't say which were refused: any may be there.
     unanswered: new Set(
       isTexts(v.unanswered) ? v.unanswered : rest.sent.keys()
@@ -774,6 +777,9 @@ function untouchedPoll(draft: RoutineDraft, kept: unknown): boolean {
 // the same comparison keys in memory before deciding what remains to save.
 function restorePollEdit(draft: RoutineDraft, kept: unknown): void {
   const { id } = draft.input;
+  if (draft.input.trigger?.kind === "poll") {
+    draft.needsPollSetup = true;
+  }
   if (onPostgres() || id === undefined) {
     return;
   }
@@ -800,6 +806,7 @@ function restorePollEdit(draft: RoutineDraft, kept: unknown): void {
     pollRevision(draft.input.trigger.revision) === revision
   ) {
     draft.input.trigger = trigger;
+    delete draft.needsPollSetup;
   }
 }
 
@@ -811,8 +818,11 @@ const writtenRoutine = (draft: RoutineDraft) => {
   return {
     ...written(draft),
     needsPollSetup:
-      draft.input.trigger?.kind === "poll" &&
-      (draft.invalidArgs === true || draft.input.trigger.connectorId === ""),
+      draft.input.trigger?.kind === "poll"
+        ? draft.invalidArgs === true ||
+          !draft.input.trigger.connectorId ||
+          !draft.input.trigger.tool
+        : draft.needsPollSetup === true,
     was: storedWords(draft.was),
     sent: [...draft.sent].map(([words, attempt]) => [
       storedWords(words),

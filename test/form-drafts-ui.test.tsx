@@ -626,6 +626,16 @@ const openRoutine = async (act_ = "edit"): Promise<void> => {
 const createRoutine = async (): Promise<void> => {
   await click(L("ui.routines.createRoutine"));
 };
+const setupRequired = (): void => {
+  expect(formText()).toContain(L("ui.routines.pickATool"));
+  expect(
+    form()?.querySelector(".form-foot .btn--primary")?.hasAttribute("disabled")
+  ).toBeTruthy();
+  expect(
+    form()?.querySelector(".routine-test button")?.hasAttribute("disabled")
+  ).toBeTruthy();
+};
+
 const ROUTINE_CHANGED = L("ui.routines.changedSinceOpened");
 const NOT_SAVED = L("ui.routines.notSaved");
 const MAYBE_SAVED = L("ui.rpc.changeNotConfirmed");
@@ -950,6 +960,29 @@ describe("desktop recovery", () => {
     }
   );
 
+  it("suggests a late connector when changing a new poll interval", async () => {
+    await go("routines");
+    localWorkspace = true;
+    await reload();
+    await writeRoutine();
+    const connector = store.getState().connectors[0]!;
+    await settle(() => {
+      hears({ id: connector.id, type: "connector_removed" });
+    });
+    await click(L("ui.routines.whenSomethingNewShowsUp"));
+    await settle(() => {
+      hears({ connector, type: "connector" });
+    });
+    await click("5 min", form()!);
+    await click("15 min", document.body);
+    await createRoutine();
+    expect(last()?.routine?.trigger).toMatchObject({
+      connectorId: connector.id,
+      everyMinutes: 15,
+      tool: "list",
+    });
+  });
+
   describe("a local poll after restart", () => {
     beforeEach(async () => {
       localWorkspace = true;
@@ -1021,6 +1054,67 @@ describe("desktop recovery", () => {
           ?.hasAttribute("disabled")
       ).toBeTruthy();
       expect(formText()).not.toContain(ROUTINE_CHANGED);
+    });
+
+    it("keeps an incomplete poll unconfigured when the interval changes", async () => {
+      await type("textarea.mono", '{"label":"different"}');
+      await reload();
+      await click("5 min", form()!);
+      await click("15 min", document.body);
+      expect(formText()).toContain("15 min");
+      expect(formText()).toContain(L("ui.routines.pickAConnector"));
+      setupRequired();
+      expect(asked).toHaveLength(0);
+    });
+
+    it("keeps an incomplete poll unconfigured when returning from another mode", async () => {
+      await type("textarea.mono", '{"label":"different"}');
+      await reload();
+      await click(L("ui.routines.whenItGoesQuiet"));
+      await click(L("ui.routines.whenSomethingNewShowsUp"));
+      expect(formText()).toContain(L("ui.routines.pickAConnector"));
+      setupRequired();
+    });
+
+    it.each(["navigate", "restart"])(
+      "keeps an incomplete poll unconfigured after leaving in quiet mode (%s)",
+      async (action) => {
+        await type("textarea.mono", '{"label":"different"}');
+        await reload();
+        await click(L("ui.routines.whenItGoesQuiet"));
+        if (action === "restart") {
+          await reload();
+        } else {
+          await settle(() => {
+            store.navigate({ kind: "conversation", id: GARDEN.id });
+          });
+          await go("routines");
+        }
+        await click(L("ui.routines.whenSomethingNewShowsUp"));
+        expect(formText()).toContain(L("ui.routines.pickAConnector"));
+        setupRequired();
+      }
+    );
+
+    it("requires an explicit tool after choosing the restored poll connector", async () => {
+      await type("textarea.mono", '{"label":"different"}');
+      await reload();
+      await click(L("ui.routines.pickAConnector"), form()!);
+      await click("Garden", document.body);
+      setupRequired();
+      await click("5 min", form()!);
+      await click("15 min", document.body);
+      setupRequired();
+      await click(L("ui.routines.pickATool"), form()!);
+      await click("list", document.body);
+      await type("textarea.mono", '{"label":"chosen"}');
+      await click(L("ui.routines.save"));
+      expect(last()?.routine?.trigger).toMatchObject({
+        connectorId: "private-connector",
+        tool: "list",
+        everyMinutes: 15,
+        args: { label: "chosen" },
+      });
     });
 
     it("recognizes a saved change to the arguments alone", async () => {
