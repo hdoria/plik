@@ -13,7 +13,8 @@ import { safeUrl } from '../links'
 import remarkGfm from 'remark-gfm'
 import { ownClick } from '../repeat-click'
 import { call } from '../rpc'
-import { agentById, amAdmin, navigate, openExternal, personName, setTab, updateSettings, useStore, type State, type View, type WikiChange, type WikiFinding, type WikiGitStatus, type WikiGitTest, type WikiHit, type WikiImport, type WikiPage, type WikiPageInfo, type WikiReview, type WikiSource, type WikiVersion } from '../store'
+import { forgetWikiEdit, keepWikiEdit, unsavedEdit, wikiEdit } from '../wiki-reload'
+import { agentById, amAdmin, navigate, openExternal, personName, setTab, updateSettings, useStore, windowless, youPerson, type State, type View, type WikiChange, type WikiFinding, type WikiGitStatus, type WikiGitTest, type WikiHit, type WikiImport, type WikiPage, type WikiPageInfo, type WikiReview, type WikiSource, type WikiVersion } from '../store'
 import { isPageBehind } from '../window-over'
 import { Sheet, Toggle } from './Pages'
 import { AdminOnly } from './People'
@@ -867,8 +868,10 @@ export function WikiCanvas({ graph: whole, selected, pending, only, panel }: { g
 
 export function WikiView(): ReactNode {
   const view = useStore((s) => s.view)
+  const you = useStore(youPerson)
+  const admin = useStore(amAdmin)
   if (view?.kind !== 'wiki') return null
-  if (view.edit) return <WikiEditor key={`edit:${view.title ?? ''}`} title={view.title} />
+  if (view.edit) return <WikiEditor key={JSON.stringify([you?.id, view.title, view.title === undefined && admin])} view={view} you={you?.id} />
   return <WikiShell view={view} />
 }
 
@@ -2370,21 +2373,51 @@ function WikiPageView({ title, data }: { title: string; data: WikiData | null })
 
 // ---------- the editor (a page, or the schema when there's no title at all) ----------
 
-function WikiEditor({ title }: { title?: string }): ReactNode {
+function WikiEditor({ view, you }: { view: WikiViewState; you?: string }): ReactNode {
+  const { title } = view
+  const admin = useStore(amAdmin)
+  const [waiting] = useState(() => wikiEdit(view))
+  const field = useRef<HTMLTextAreaElement>(null)
+  useLayoutEffect(() => forgetWikiEdit(view), [view])
   const schemaMode = title === undefined
   const [page, setPage] = useState<WikiPage | null>(null)
-  const [loaded, setLoaded] = useState(title === '')
+  const [loaded, setLoaded] = useState(title === '' && !waiting)
   const [name, setName] = useState(title ?? '')
   const [kind, setKind] = useState('')
   const [body, setBody] = useState('')
   const [kinds, setKinds] = useState<string[]>(DEFAULT_KINDS())
   const [error, setError] = useState('')
   const { value: there, ...reading } = useRead(async () => (schemaMode ? { schema: await call('wikiSchema') } : { page: title ? await call('wikiPage', { title }) : null }), 0)
+  const draft = there && unsavedEdit(waiting, there.page, there.schema)
+  const changed = draft && (schemaMode ? draft.schema !== there?.schema : draft.hash !== there?.page?.hash)
+  const base = draft ? draft.hash : page?.hash
+  const schema = draft ? draft.schema : there?.schema
+  useLayoutEffect(() => {
+    if (!windowless() || !you || (schemaMode && !admin)) return
+    const hide = (): void => {
+      if (!loaded) {
+        if (waiting && !reading.failed && document.getElementById('root')) keepWikiEdit(you, waiting)
+        return
+      }
+      if (!field.current?.isConnected) return
+      const original = page?.body.replace(/^\s*\n/, '') ?? there?.schema ?? ''
+      if (name === (page?.title ?? title ?? '') && kind === (page?.kind ?? '') && body === original) return
+      keepWikiEdit(you, { title, name, kind, body, hash: base, schema })
+    }
+    window.addEventListener('pagehide', hide)
+    return () => window.removeEventListener('pagehide', hide)
+  })
   // Once: whatever comes later doesn't go over what the person is writing.
   useEffect(() => {
     if (!there || loaded) return
     const p = there.page
-    if (p) (setPage(p), setName(p.title), setKind(p.kind), setBody(p.body.replace(/^\s*\n/, '')))
+    if (p) setPage(p)
+    if (draft) {
+      setName(draft.name)
+      setKind(draft.kind)
+      setBody(draft.body)
+      if (changed) setError(L('ui.wiki.recoveredConflict'))
+    } else if (p) (setName(p.title), setKind(p.kind), setBody(p.body.replace(/^\s*\n/, '')))
     else setBody(there.schema ?? '')
     setLoaded(true)
   }, [there])
@@ -2392,20 +2425,23 @@ function WikiEditor({ title }: { title?: string }): ReactNode {
   const askKinds = (): void => void (!schemaMode && call('wiki').then((w) => setKinds([...new Set([...DEFAULT_KINDS(), ...w.kinds])]), () => {}))
   useEffect(askKinds, [])
   // Nothing to write on, and no "Save": what is there now wasn't read, and would be written over.
-  if (!loaded)
-    return reading.failed ? (
+  const missing = waiting?.hash && there?.page === null
+  if (!loaded || missing)
+    return reading.failed || missing ? (
       <Sheet
         fill
         title={title ?? L('ui.wiki.wikiSchema')}
         back={{ label: L('ui.wiki.back'), onClick: () => navigate(title ? { kind: 'wiki', title } : { kind: 'wiki' }) }}
       >
-        <NotRead {...reading} again={() => (reading.again(), askKinds())} />
+        {missing ? <p role="alert">{L('core.index.thatPageNoLongerExists')}</p> : <NotRead {...reading} again={() => (reading.again(), askKinds())} />}
       </Sheet>
     ) : null
   const save = (): void => {
     setError('')
     if (schemaMode) return void call('wikiSaveSchema', { text: body }).then(() => navigate({ kind: 'wiki' }))
-    void call('wikiSave', { title: name, body, kind: kind || DEFAULT_KINDS()[2]!, ...(page ? { expectedHash: page.hash, rename: page.title } : {}) }).then(
+    // An empty hash requires a new title. Someone may have taken it during the reload.
+    const version = page && base ? { expectedHash: base, rename: page.title } : draft ? { expectedHash: '' } : {}
+    void call('wikiSave', { title: name, body, kind: kind || DEFAULT_KINDS()[2]!, ...version }).then(
       (p) => navigate({ kind: 'wiki', title: p.title }),
       (e: Error) => setError(e.message)
     )
@@ -2422,7 +2458,7 @@ function WikiEditor({ title }: { title?: string }): ReactNode {
           <button className="btn btn--ghost btn--sm" onClick={back}>
             {L('ui.wiki.cancel')}
           </button>
-          <button className="btn btn--primary btn--sm" disabled={!schemaMode && !name.trim()} onClick={save}>
+          <button className="btn btn--primary btn--sm" disabled={schemaMode ? !!changed : !name.trim()} onClick={save}>
             {L('ui.wiki.save2')}
           </button>
         </>
@@ -2445,7 +2481,7 @@ function WikiEditor({ title }: { title?: string }): ReactNode {
         )}
         {error && <p className="field__error">{error}</p>}
         <div className="wiki-editor__panes">
-          <textarea className="wiki-editor__text" value={body} onChange={(e) => setBody(e.target.value)} spellCheck placeholder={L('ui.wiki.startWithAOneSentenceSummary')} />
+          <textarea ref={field} className="wiki-editor__text" value={body} onChange={(e) => setBody(e.target.value)} spellCheck placeholder={L('ui.wiki.startWithAOneSentenceSummary')} />
           <div className="wiki-editor__preview wk-doc md">
             {body.trim() ? (
               <Markdown urlTransform={safeUrl} remarkPlugins={[remarkGfm]} components={mdLinks()}>

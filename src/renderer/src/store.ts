@@ -81,6 +81,7 @@ import type { StoreAdded, StoreReview } from '../../shared/store-plan'
 import { laneSuffix, TEAM_LANE } from '../../shared/lane'
 import { requesterDecides } from '../../shared/actions'
 import { call, callWithTimeout, connect, disconnect } from './rpc'
+import { resumeWiki } from './wiki-reload'
 import { restoredIds, scopeSession, readSession, writeSession } from './session'
 import { keepDraft, scopeDrafts } from './drafts'
 import { hashToView, viewToHash } from './address'
@@ -1001,9 +1002,9 @@ export async function start(): Promise<void> {
   for (const b of snap.browsers) showFrame(b.lane, b.frame)
   // Someone who just came in with an invite opens once on their welcome (see arrivalView).
   const arrival = state.view ? undefined : arrivalView(snap)
+  const there = web ? resumeWiki(stillThere(hashToView(location.hash), snap), youPerson(snap)?.id, amAdmin(snap)) : resume || undefined
   set((s) => {
     const first = snap.conversations.find((c) => c.kind === 'channel') ?? snap.conversations[0]
-    const there = web ? stillThere(hashToView(location.hash), snap) : resume || undefined
     const view: View = s.view ?? arrival ?? there ?? (snap.settings.viewMode === 'leve' ? { kind: 'home' } : first ? { kind: 'conversation', id: first.id } : { kind: 'new-agent' })
     return {
       ...withSettings({ ...s, you: snap.you, people: snap.people }, snap.settings),
