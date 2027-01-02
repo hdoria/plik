@@ -82,10 +82,11 @@ final class Offline {
         if !empty { try write(JSONEncoder().encode(LocalMedia(draft)), DraftFiles.name(key)) }
         try draftFiles.saved(key, empty: empty)
     }
-    func put(_ item: PendingSend) throws {
-        try item.persist(server: server, write: write)
-        if let i = pending.firstIndex(where: { $0.id == item.id }) { pending[i] = item }
-        else { pending.append(item) }
+    @discardableResult func put(_ item: PendingSend, manualRetry: Bool = false) throws -> PendingSend {
+        let saved = try item.persist(server: server, manualRetry: manualRetry, write: write)
+        if let i = pending.firstIndex(where: { $0.id == saved.id }) { pending[i] = saved }
+        else { pending.append(saved) }
+        return saved
     }
     func discard(_ item: PendingSend) throws {
         try FileManager.default.removeItem(at: folder.appending(path: "send-" + item.id.uuidString))
@@ -210,7 +211,7 @@ extension Store {
                         }
                     }
                     item.state = .sending
-                    try offline.put(item)
+                    guard try offline.put(item).state == .sending else { continue }
                     let end = await send(item)
                     // Signed out meanwhile, it isn't here: the next session gets nothing of it.
                     guard !stopped, offline.pending.contains(where: { $0.id == item.id }) else { return }
@@ -297,7 +298,7 @@ struct OutboxRows: View {
         // While the person read, it may have gone.
         guard var item = store.offline.pending.first(where: { $0.id == item.id && $0.state == .failed }) else { return }
         item.retry(sure: sure)
-        do { try store.offline.put(item); store.flushQueue() } catch { store.problem = error.localizedDescription }
+        do { try store.offline.put(item, manualRetry: true); store.flushQueue() } catch { store.problem = error.localizedDescription }
     }
     private func current(_ item: PendingSend) -> Bool {
         store.offline.pending.contains { $0.id == item.id && $0.state != .sending }

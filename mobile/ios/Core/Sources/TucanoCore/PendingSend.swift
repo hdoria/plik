@@ -110,9 +110,17 @@ public struct PendingSend: Identifiable, Codable, Sendable {
         return pending.sorted { $0.created < $1.created }
     }
 
-    @MainActor public func persist(server: UUID, write: (Data, String) throws -> Void) throws {
-        try write(JSONEncoder().encode(self), "send-" + id.uuidString)
-        if state == .queued { forgetReview(server) }
+    /// Another visit can mark this send for review while a request is in flight.
+    /// Only the person's retry can release it, and only after the write succeeds.
+    @MainActor public func persist(server: UUID, manualRetry: Bool = false, write: (Data, String) throws -> Void) throws -> PendingSend {
+        var saved = self
+        let retry = manualRetry && state == .queued
+        if !retry, UserDefaults.standard.stringArray(forKey: Self.reviewKey(server))?.contains(id.uuidString) == true {
+            saved.state = .failed
+        }
+        try write(JSONEncoder().encode(saved), "send-" + id.uuidString)
+        if retry { forgetReview(server) }
+        return saved
     }
 
     @MainActor public func forgetReview(_ server: UUID) {

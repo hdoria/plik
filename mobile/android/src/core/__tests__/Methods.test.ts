@@ -829,6 +829,7 @@ const KEPT: Record<string, [string, RegExp][]> = {
     ['Today.swift', /\.onChange\(of: empty\) \{ if \$1 \{ store\.todaySends\.clear\(\) \} \}/],
     ['Chat.swift', /guard sending == nil else \{ return \}[^}]*store\.send\(e, to: conversationId, same: store\.suggestedSends\)/],
     ['Offline.swift', /pending = PendingSend\.recover\(files, server: id\)/],
+    ['Offline.swift', /item\.state = \.sending\s+guard try offline\.put\(item\)\.state == \.sending else \{ continue \}\s+let end = await send\(item\)/],
     ['../Core/Sources/TucanoCore/PendingSend.swift', /item\.reopened\(\)\s+if review\.contains\(id\.uuidString\) \{ item\.state = \.failed \}\s+pending\.append\(item\)/],
   ],
   'signed out, a send says nothing to the next session': [
@@ -846,7 +847,7 @@ const KEPT: Record<string, [string, RegExp][]> = {
     ['Offline.swift', /guard !item\.held else \{\n\s+item\.state = \.failed\n\s+try offline\.put\(item\)\n\s+problem = [^\n]*Envio sem confirmação[^\n]*\n\s+continue\n\s+\}\n(?:(?!item\.state = \.sending)[\s\S])*item\.state = \.sending/],
     ['Offline.swift', /Button\("Tentar novamente"\) \{ if item\.mayRepeat \{ repeating = item \} else \{ retry\(item, sure: false\) \} \}/],
     ['Offline.swift', /presenting: repeating\) \{ item in\s+Button\("Tentar novamente"\) \{ retry\(item, sure: true\) \}\s+\} message: \{ _ in Text\("Confira a conversa antes\. Enviada de novo agora, ela pode aparecer duas vezes\."\) \}/],
-    ['Offline.swift', /guard var item = store\.offline\.pending\.first\(where: \{ \$0\.id == item\.id && \$0\.state == \.failed \}\) else \{ return \}\n\s+item\.retry\(sure: sure\)\n/],
+    ['Offline.swift', /guard var item = store\.offline\.pending\.first\(where: \{ \$0\.id == item\.id && \$0\.state == \.failed \}\) else \{ return \}\n\s+item\.retry\(sure: sure\)\n\s+do \{ try store\.offline\.put\(item, manualRetry: true\); store\.flushQueue\(\)/],
   ],
   // What a save says it read, and what it asks, is the Core's to say (AgentFormTests.swift); the Store of Android has these in Agents.test.ts.
   'an agent is saved only over what the person knows of it, and what someone else changed is asked about': [

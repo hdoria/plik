@@ -434,6 +434,25 @@ struct AgentFilesTests {
         #expect(next.contains { $0.id == interrupted.id && $0.state == .failed && $0.doubt })
     }
 
+    @MainActor @Test("an automatic requeue from an earlier visit cannot approve an unreadable send")
+    func automaticRequeueWhileUnderReview() throws {
+        let server = UUID()
+        defer { PendingSend.forgetReviews(server) }
+        var earlier = sending(nil)
+        earlier.state = .sending
+        let file = FileManager.default.temporaryDirectory.appending(path: "send-" + earlier.id.uuidString)
+        _ = PendingSend.recover([file], server: server) { _ in throw CocoaError(.fileReadNoPermission) }
+        #expect(earlier.ended(.unsent, lost: false, checked: false) == .again)
+        var saved = Data()
+        let automatic = try earlier.persist(server: server) { data, _ in saved = data }
+        #expect(automatic.state == .failed)
+        earlier.state = .sending
+        let dispatch = try earlier.persist(server: server) { _, _ in }
+        #expect(dispatch.state == .failed)
+        let later = try #require(PendingSend.recover([file], server: server) { _ in saved }.first)
+        #expect(later.id == earlier.id && later.state == .failed)
+    }
+
     @MainActor @Test("an explicit offline retry survives reopening only after it was saved")
     func retryAfterReview() throws {
         let server = UUID(), original = sending(nil)
@@ -448,10 +467,10 @@ struct AgentFilesTests {
         #expect(retry.state == .failed)
         retry.retry(sure: false)
         #expect(throws: CocoaError.self) {
-            try retry.persist(server: server) { _, _ in throw CocoaError(.fileWriteNoPermission) }
+            _ = try retry.persist(server: server, manualRetry: true) { _, _ in throw CocoaError(.fileWriteNoPermission) }
         }
         #expect(try reopen().state == .failed)
-        try retry.persist(server: server) { data, name in
+        _ = try retry.persist(server: server, manualRetry: true) { data, name in
             #expect(name == file.lastPathComponent)
             saved = data
         }
