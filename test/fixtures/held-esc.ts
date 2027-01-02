@@ -12,7 +12,7 @@
 // #harvest, which the page knows of with `harvest` (test/late-channel-browser.test.ts). With `closed`, only two people
 // read #sales, and either can leave it. With `capture`, an AI can read #sales to propose changes to the wiki, and with
 // `capture=on` it does (test/wiki-capture-browser.test.ts). With `curator`, the skills and the wiki have what is only for
-// who manages, and something there for each (test/role-goes-browser.test.ts).
+// who manages, and something there for each (test/role-goes-browser.test.ts). With `team`, a team has a board with a card.
 import { openedWithCalls } from "../../src/renderer/src/calls";
 import { getState, openPanel } from "../../src/renderer/src/store";
 import { toAgent } from "../../src/shared/agents";
@@ -25,6 +25,7 @@ import type {
   Result,
   Snapshot,
 } from "../../src/shared/rpc";
+import type { TeamBoard } from "../../src/shared/team-board";
 import type {
   Agent,
   Conversation,
@@ -156,6 +157,15 @@ const manual: WikiSource = {
   status: "done",
   title: "Manual",
 };
+const garden: TeamBoard = {
+  cards: [{ columnId: "todo", createdAt: 1, id: "hoe", title: "Mend the hoe" }],
+  columns: [{ id: "todo", starting: "todo" }],
+  id: "garden",
+  name: "Garden",
+  open: { comments: [], id: "hoe" },
+  people: ["raven"],
+  right: "columns",
+};
 const CURATES: Method[] = [
   "archiveSkill",
   "importSkills",
@@ -176,6 +186,7 @@ const CURATES: Method[] = [
 const METHODS: Method[] = [
   ...(asked.has("curator") ? CURATES : []),
   ...(asked.has("archive") ? (["archiveThread"] as const) : []),
+  ...(asked.has("team") ? (["teamBoard", "teamBoards"] as const) : []),
   ...(asked.has("closed")
     ? (["leaveChannel", "setChannelPeople"] as const)
     : []),
@@ -336,6 +347,8 @@ const answers: Partial<Record<Method, (params: never) => unknown>> = {
     return snapshot();
   },
   tasks: () => [task],
+  teamBoard: () => garden,
+  teamBoards: () => [{ id: garden.id, name: garden.name }],
   threadMessages: () => messages,
   vaultLogins: () => [],
   wiki,

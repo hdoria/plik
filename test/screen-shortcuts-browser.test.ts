@@ -236,7 +236,9 @@ const KEPT: Shown = {
   written: WRITTEN,
 };
 
-// A window, and how it comes up over its page. What is left of it is all in `what`.
+// A window, and how it comes up over its page. What is left of it is all in `what`. Some of the ways led nowhere with some
+// of these before too: Control+Tab with a window of the app, the settings where nobody is served them, and Alt with an arrow
+// on a picture, which goes to the next one. Each is there on its own with the form of a routine.
 interface Over {
   place: Place;
   show: () => Promise<void>;
@@ -298,6 +300,19 @@ const WINDOWS: Over[] = [
     },
     what: [".dc-full"],
     where: "a document in full screen",
+  },
+  {
+    place: {
+      query: "&team",
+      screen: "board/team/garden",
+      there: '[data-card="hoe"]',
+    },
+    show: async () => {
+      await page.locator('[data-card="hoe"]').click();
+      await page.locator(".bd-side textarea").first().fill(WRITTEN);
+    },
+    what: [".bd-scrim"],
+    where: "the card open on a team's board, which covers the page",
   },
 ];
 // What is beside or over the page, and is no window.
@@ -437,7 +452,7 @@ describe.skipIf(!browser)("what leads to another screen", () => {
   });
 
   it.each(NO_WINDOWS)(
-    "each does with $where",
+    "the way back does with $where",
     async ({ place, show, what }) => {
       await open(place);
       await show();

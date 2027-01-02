@@ -239,13 +239,17 @@ export function App(): ReactNode {
     // the keyboard stays where it was.
     const press = (e: MouseEvent): void => {
       if (navButton(e.button) && hasWindowToLose()) {
-        e.preventDefault()
         e.stopPropagation()
+        // Not of the pointer's own event: after it, no mouseup would come, and the browser would leave the page.
+        if (e.type === 'mousedown') {
+          e.preventDefault()
+        }
       }
     }
     // On mouseup, where a browser would otherwise leave the page for the one before it.
     const buttons = (e: MouseEvent): void => go(navButton(e.button), e)
     window.addEventListener('keydown', keys)
+    window.addEventListener('pointerdown', press, true)
     window.addEventListener('mousedown', press, true)
     window.addEventListener('mouseup', buttons)
     // A Mac's page swipe — a mouse whose side buttons play it (Logi Options+) is one — is no click:
@@ -253,6 +257,7 @@ export function App(): ReactNode {
     const offSwipe = window.tucano?.onSwipe?.((direction) => move(navSwipe(direction)))
     return () => {
       window.removeEventListener('keydown', keys)
+      window.removeEventListener('pointerdown', press, true)
       window.removeEventListener('mousedown', press, true)
       window.removeEventListener('mouseup', buttons)
       offSwipe?.()

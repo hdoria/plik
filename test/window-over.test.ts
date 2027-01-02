@@ -75,6 +75,20 @@ describe("what is over a page", () => {
     },
     {
       behind: false,
+      lost: true,
+      over: '<div class="bd-scrim"></div><aside class="bd-side" role="dialog"></aside>',
+      what: "the card open on a team's board",
+      window: false,
+    },
+    {
+      behind: false,
+      lost: false,
+      over: '<aside class="bd-side" role="dialog"></aside>',
+      what: "the card open beside your own board",
+      window: false,
+    },
+    {
+      behind: false,
       lost: false,
       over: '<div class="coach__card" role="dialog" aria-modal="false"></div>',
       what: "a tip beside what it is about",
