@@ -104,6 +104,15 @@ const compose = async (text: string): Promise<void> => {
   });
 };
 
+// That only gives up on an accent, and is held down a little longer.
+const giveUp = async (): Promise<void> => {
+  await compose("´");
+  await goDown();
+  await compose("");
+  await holdOn();
+  await letGo();
+};
+
 // How many times what is behind everything heard it.
 const heard = async (): Promise<number | undefined> =>
   await page.evaluate(() => window.heldEsc?.heard);
@@ -120,6 +129,7 @@ const AGENT = ".org-side";
 const LIST = ".select__menu";
 const SEARCH = ".wk-palette";
 const MENU = '[role="menu"]';
+const TO_DO = ".bd-side";
 // A page of the wiki over the whole map, and the question before it goes.
 const read = async (): Promise<void> => {
   await open("wiki/page/Prices", ".wk-page");
@@ -229,6 +239,43 @@ describe.skipIf(!browser)("an Esc held down", () => {
     await letGo();
     await goDown();
     await expect.poll(async () => await search.inputValue()).toBe("");
+  });
+
+  describe("on the board, when it only gives up on an accent", () => {
+    it("leaves the search as it is", async () => {
+      await open("board", ".bd-field");
+      const search = page.locator(".bd-field input");
+      await search.fill("caf");
+      await giveUp();
+      await expect(search.inputValue()).resolves.toBe("caf");
+      await page.locator(".bd-field input:focus").waitFor();
+      await goDown();
+      await expect.poll(async () => await search.inputValue()).toBe("");
+    });
+
+    it("leaves the person in the new to-do", async () => {
+      await open("board", ".bd-add");
+      const field = page.locator(".bd-add input");
+      await field.fill("caf");
+      await giveUp();
+      await page.locator(".bd-add input:focus").waitFor();
+      await expect(field.inputValue()).resolves.toBe("caf");
+      await goDown();
+      await isGone(".bd-add input:focus");
+      await expect(field.inputValue()).resolves.toBe("caf");
+    });
+
+    it("leaves the to-do open", async () => {
+      await open("board", '[data-card="t:water"]');
+      await page.locator('[data-card="t:water"] .bd-c-title').click();
+      const title = page.locator(`${TO_DO} .title-in`);
+      await title.fill("caf");
+      await giveUp();
+      await expect(title.inputValue()).resolves.toBe("caf");
+      await page.locator(`${TO_DO} .title-in:focus`).waitFor();
+      await goDown();
+      await isGone(TO_DO);
+    });
   });
 
   it("closes a menu over a search, which stays as it is, and not with the one that gives up on an accent", async () => {
