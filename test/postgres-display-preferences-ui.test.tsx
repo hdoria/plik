@@ -197,7 +197,7 @@ describe('with clicks the server has not answered yet', () => {
     expect(picked(themes())).toStrictEqual(['Escuro'])
     // With nothing of this page on its way, what another one picks shows here.
     await says({ theme: 'system' })
-    expect(picked(themes())).toStrictEqual(['Sistema'])
+    expect(picked(themes())).toStrictEqual(['Do sistema'])
   })
 
   // The server took the last one first, so the one before it saves nothing and may be answered much later.
