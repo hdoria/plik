@@ -92,7 +92,7 @@ struct MarkdownView: View {
     let text: String
     var style = TextStyle.message
     var links: Color = Theme.actionText
-    /// A quote's words, a list's marks and the line under a table's head, softer than the rest unless the bubble's color asks for more.
+    /// A quote's words, a list's marks, a dividing line and the one under a table's head, softer than the rest unless the bubble's color asks for more.
     var quiet: Color?
     /// Under code and tables.
     var boxes: Color?
@@ -139,7 +139,7 @@ struct MarkdownView: View {
             }
             .background(boxes ?? Theme.bg, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
         case .rule:
-            Divider()
+            Divider().overlay(quiet ?? Color.clear)
         }
     }
 

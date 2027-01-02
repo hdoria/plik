@@ -292,8 +292,9 @@ function Invitation({ pairing, desk, top }: { pairing: Pairing; desk: JoinDesk; 
   return (
     <View accessible accessibilityLabel={all} style={{ marginTop: top, alignSelf: 'stretch', backgroundColor: T.ink, borderRadius: 30, padding: 22, gap: 16 }}>
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+        {/* The invite tells their name and never their id, which is what picks a color: without one, the gray of someone unknown, and none that looks like theirs. */}
         {by != null && by.length > 0 ? (
-          <PersonFace person={new Person({ id: by, name: by })} size={34} />
+          <PersonFace person={new Person({ id: '', name: by })} size={34} />
         ) : (
           <Image source={productMark} contentFit="cover" style={{ width: 34, height: 34, borderRadius: 17 }} />
         )}

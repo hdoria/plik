@@ -224,7 +224,7 @@ const run = async (): Promise<object> => {
   };
   const closed = {
     camera: await closedUnder(
-      async (window) => await askForCamera(window, SIGN),
+      async (window) => await askForCamera(window, SIGN, () => true),
       1000
     ),
     choice: await closedUnder(

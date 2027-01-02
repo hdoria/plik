@@ -497,6 +497,26 @@ describe("a browser that signed in again", () => {
     expect(notice()).toContain(opensWith(THEIRS.email));
   });
 
+  it("still opens, and tells it, in a browser with storage off", async () => {
+    const there = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
+    Object.defineProperty(globalThis, "localStorage", {
+      configurable: true,
+      get: () => {
+        throw new DOMException("Access is denied", "SecurityError");
+      },
+    });
+    try {
+      await opens(THEIRS, 35);
+      expect(notice()).toBe("");
+      await opens(THEIRS, 15);
+      expect(notice()).toContain(opensWith(THEIRS.email));
+      await click(L("ui.myEmail.itWasMe"));
+      expect(notice()).toBe("");
+    } finally {
+      Object.defineProperty(globalThis, "localStorage", there ?? {});
+    }
+  });
+
   it("is told nothing of the address it knew, if the clock went back before", async () => {
     await opens(OLD, 5);
     await opens(OLD, 8);

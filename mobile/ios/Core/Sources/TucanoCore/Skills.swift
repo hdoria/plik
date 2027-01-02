@@ -53,6 +53,14 @@ public struct SkillForm: SkillWords, Sendable {
         agents = skill?.agents ?? []
     }
 
+    init(_ fields: SkillFields, over skill: Skill?) {
+        opened = skill
+        name = fields.name
+        description = fields.description
+        body = fields.body
+        agents = fields.agents
+    }
+
     /// The same text, over this version of the skill.
     func over(_ skill: Skill) -> SkillForm { SkillForm(opened: skill, self) }
 
@@ -62,11 +70,6 @@ public struct SkillForm: SkillWords, Sendable {
         description = written.description
         body = written.body
         agents = written.agents
-    }
-
-    /// What is written is the same in both.
-    func same(as other: SkillForm) -> Bool {
-        name == other.name && description == other.description && body == other.body && agents == other.agents
     }
 
     /// This skill, as the server has it, says what is written here.
@@ -168,7 +171,8 @@ public final class SkillBook {
     @ObservationIgnored private var reads = Reread()
     @ObservationIgnored private var reading: Task<Bool, Never>?
     @ObservationIgnored private var changing: Set<String> = []
-    @ObservationIgnored private let request: Request
+    @ObservationIgnored fileprivate let request: Request
+    public var listed: (() -> Void)?
 
     public init(_ request: @escaping Request) { self.request = request }
 
@@ -233,7 +237,7 @@ public final class SkillBook {
             let (keep, again) = reads.ended()
             guard open else { return false }
             let came = keep && list != nil
-            if came, let list { skills = list; known = true; standing = .here }
+            if came, let list { skills = list; known = true; standing = .here; listed?() }
             guard again, reads.ask() else {
                 if !came { standing = .failed }
                 return came
@@ -245,15 +249,18 @@ public final class SkillBook {
     /// the next change goes over its revision, and no one waits for the list. Nil: the answer can't be read.
     /// `clientId`: a new one's own. Asked again with it, the server answers with the skill it made then, as it is now;
     /// one from before that takes the id and doesn't look at it.
-    func save(_ form: SkillForm, clientId: String? = nil) async throws -> Skill? {
+    func save(_ form: SkillForm, clientId: String? = nil, current: () -> Bool = { true }) async throws -> Skill? {
         let asked = view
         var params = form.params
         if let clientId { params["clientId"] = .string(clientId) }
         let answer = try await request("saveSkill", params)
         // Without a skill in the answer, the list that follows has it.
-        let saved = try? answer?.decode(Skill.self)
-        if view == asked, known, let saved { keep(saved) }
-        _ = again()
+        guard current(), let saved = try? answer?.decode(Skill.self), !saved.id.isEmpty, saved.updatedAt > 0,
+              form.opened == nil || saved.id == form.opened?.id else { return nil }
+        if view == asked {
+            if known { keep(saved) }
+            _ = again()
+        }
         return saved
     }
 
@@ -311,109 +318,128 @@ public enum SkillNotice: Sendable {
     case lost
     /// The answer was lost, and so was the look at the server: it may be there.
     case unsure
+    case storage
 }
 
 /// A skill being written, and its way to the server. The screens draw what it says.
 @MainActor @Observable
 public final class SkillDesk {
-    public var form: SkillForm
+    public var form: SkillForm {
+        didSet { session.update(.skill(SkillFields(form))) }
+    }
     public private(set) var notice: SkillNotice?
     public private(set) var busy = false
-    public let new: Bool
-
-    /// What was sent and never answered: it may be there, or still land.
-    @ObservationIgnored private var unanswered: [Sent] = []
-    /// The skills from before a new one was first sent: none of them is it.
-    @ObservationIgnored private var before: Set<String>?
+    public var new: Bool { form.opened == nil }
+    public let session: FormSession
     @ObservationIgnored private let book: SkillBook
     @ObservationIgnored private let patience: Duration
 
-    /// `patience`: how long a form waits to know what the server has.
-    public init(_ book: SkillBook, _ existing: Skill?, patience: Duration = .seconds(5)) {
+    public init(_ book: SkillBook, _ existing: Skill?, patience: Duration = .seconds(30), drafts: FormDrafts? = nil) {
         self.book = book
         self.patience = patience
-        new = existing == nil
-        form = SkillForm(existing)
+        let session = FormSession(drafts ?? .transient(book.request), .skill, existing?.id)
+        self.session = session
+        if let old = session.attempt, case .skill(let local) = old.local {
+            var target = book.skills.first { $0.id == old.target } ?? existing
+            if let revision = old.revision { target?.updatedAt = revision }
+            form = SkillForm(local, over: target)
+        } else { form = SkillForm(existing) }
     }
 
-    /// True: all that is written is on the server, and the form may close. Otherwise `notice` says why not. The screen
-    /// takes nothing meanwhile, but what was typed just before still comes (a word the keyboard was completing): it goes too.
-    public func save() async -> Bool {
-        guard !busy else { return false }
+    public func save(_ intent: FormIntent = .save) async -> Bool {
+        guard !busy, session.current else { return false }
         busy = true
-        notice = nil
-        notice = await send()
-        busy = false
-        return notice == nil
-    }
-
-    /// Over the version the notice tells of. Only the person asks for it, and only over that one: a newer one is told of again.
-    public func saveOver() async -> Bool {
-        guard case .changed(let now) = notice else { return false }
-        form = form.over(now)
-        return await save()
-    }
-
-    /// A form sent. `clientId`: of a new skill, the same each time the same one is sent.
-    private struct Sent {
-        let form: SkillForm
-        let clientId: String?
-    }
-
-    private func send() async -> SkillNotice? {
-        if form.opened == nil, before == nil {
-            // From an older list, or none, someone else's equal one would pass for this one: nothing is sent before it is known.
-            if book.standing != .here { guard await look() else { return .lost } }
-            before = Set(book.skills.map(\.id))
-        }
-        if !unanswered.isEmpty {
-            // Sending first would make a new skill twice, or read this person's own change as someone else's.
-            guard await look() else { return .unsure }
-            if landed() == .this { return nil }
-        }
-        var again = false
-        while true {
-            let earlier = sentBefore(form)
-            let sent = Sent(form: form, clientId: form.opened == nil ? earlier?.clientId ?? UUID().uuidString : nil)
-            do {
-                let saved = try await book.save(sent.form, clientId: sent.clientId)
-                if form.same(as: sent.form) { return nil }
-                guard let saved else {
-                    unanswered.append(sent)
-                    return .unsure
+        defer { busy = false }
+        if let old = session.attempt {
+            if old.bound {
+                guard let now = book.skills.first(where: { $0.id == old.target }) else { notice = .gone; return false }
+                if old.conflict || now.updatedAt != old.revision { notice = .changed(now); return false }
+                if intent == .check { return false }
+            } else {
+                let done = await recover()
+                guard session.current else { return false }
+                guard !done, intent != .check, session.action != .edit else { return done }
+                if old.clientId != nil {
+                    guard session.permitsCreation(intent) else { return false }
+                } else {
+                    guard case .lost = notice else { return false }
                 }
-                unanswered = []
-                if earlier != nil, !sent.form.isIn(saved) {
-                    // The one made then, which someone else changed since. What is written goes over theirs only if this
-                    // person says so: until then it goes over a revision the server no longer has.
-                    var old = saved
-                    old.updatedAt = 0
-                    form = form.over(old)
-                    return .changed(saved)
-                }
-                form = form.over(saved)
-            } catch {
-                if let gone = sent.clientId, refusedAs(error, "not-found") {
-                    // Made then, and deleted since: they are told so, and the next save of these words is of another skill.
-                    // Other words sent and never answered keep their ids, and none of them takes this one's place now.
-                    unanswered.removeAll { $0.clientId == gone }
-                    return .refused(error)
-                }
-                let no = refused(error)
-                if !no { unanswered.append(sent) }
-                guard await look() else { return no ? .refused(error) : .unsure }
-                let end = landed()
-                if end == .this { return nil }
-                if end == nil || again { return why(error) }
-                again = true
             }
+        } else if intent == .check { return false }
+        return await send(intent)
+    }
+
+    public func saveOver() async -> Bool {
+        guard !busy, session.current, case .changed(let now) = notice else { return false }
+        busy = true
+        defer { busy = false }
+        form = form.over(now)
+        return await send(.save)
+    }
+
+    private func send(_ intent: FormIntent) async -> Bool {
+        notice = nil
+        let sent = form
+        let record: FormAttempt
+        do {
+            record = try await session.stage(.skill(SkillFields(sent)), id: sent.opened?.id,
+                                             revision: sent.opened?.updatedAt, intent: intent)
+        } catch FormError.invalidated {
+            return false
+        } catch {
+            if session.current { notice = error is FormError ? .storage : .refused(error) }
+            return false
+        }
+        guard session.pending else { return false }
+        let operation = session.operation
+        session.update(.skill(SkillFields(form)))
+        do {
+            let saved = try await book.save(sent, clientId: record.clientId) { self.session.owns(operation) }
+            guard session.owns(operation) else { return false }
+            guard let saved else { return await recover() }
+            return finish(saved, sent)
+        } catch {
+            guard session.owns(operation) else { return false }
+            if session.refusedSave(error) {
+                if sent.opened != nil, await look(), session.current {
+                    notice = mismatch() ?? .refused(error)
+                } else if session.current { notice = .refused(error) }
+                return false
+            }
+            return await recover()
         }
     }
 
-    /// The same new skill, sent and never answered. With other words it is another one.
-    private func sentBefore(_ form: SkillForm) -> Sent? {
-        guard form.opened == nil else { return nil }
-        return unanswered.first { $0.form.opened == nil && $0.form.same(as: form) }
+    private func recover() async -> Bool {
+        guard let old = session.attempt, case .skill(let fields) = old.sent else { return false }
+        let operation = session.operation
+        var read = false
+        let found: Skill? = await session.check { id in
+            read = await self.look()
+            guard read else { return nil }
+            return self.book.skills.first { $0.id == id && $0.updatedAt > 0 }
+        }
+        guard session.owns(operation) else { return false }
+        let sent = SkillForm(fields, over: nil)
+        if let found, old.clientId != nil || sent.isIn(found) { return finish(found, sent) }
+        notice = read ? mismatch() ?? .lost : .unsure
+        return false
+    }
+
+    private func finish(_ saved: Skill, _ sent: SkillForm) -> Bool {
+        guard case .skill(let latest) = session.attempt?.local else { return false }
+        let changed = !sent.isIn(saved)
+        session.resolve(id: saved.id, revision: saved.updatedAt, external: changed)
+        if session.action == .done { notice = nil; return true }
+        form = SkillForm(latest, over: saved)
+        notice = changed ? .changed(saved) : nil
+        return false
+    }
+
+    private func mismatch() -> SkillNotice? {
+        guard let opened = form.opened else { return nil }
+        guard let now = book.skills.first(where: { $0.id == opened.id }) else { return .gone }
+        return now.updatedAt == opened.updatedAt ? nil : .changed(now)
     }
 
     /// What the server has is here, unless it takes longer than a form waits.
@@ -427,30 +453,6 @@ public final class SkillDesk {
         defer { clock.cancel() }
         for await came in ends { return came }
         return false
-    }
-
-    private enum Landed { case this, earlier }
-
-    /// Whether something sent without an answer is the skill the server has now: `this` text, or an `earlier` one of
-    /// the same person, over which what is written since goes.
-    private func landed() -> Landed? {
-        let there = book.skills.first { s in
-            unanswered.contains { sent in
-                (sent.form.opened.map { $0.id == s.id } ?? (before?.contains(s.id) != true)) && sent.form.isIn(s)
-            }
-        }
-        guard let there else { return nil }
-        unanswered = []
-        form = form.over(there)
-        return form.isIn(there) ? .this : .earlier
-    }
-
-    private func why(_ error: any Error) -> SkillNotice {
-        if let opened = form.opened {
-            guard let now = book.skills.first(where: { $0.id == opened.id }) else { return .gone }
-            if now.updatedAt != opened.updatedAt { return .changed(now) }
-        }
-        return refused(error) ? .refused(error) : .lost
     }
 }
 

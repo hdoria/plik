@@ -253,6 +253,7 @@ struct GroupFace: View {
 /// The team: its agents as cards of their color, the people, and what the team knows (the wiki).
 struct TeamScreen: View {
     @Environment(Store.self) private var store
+    @Environment(\.tab) private var tab
     @State private var picked = 0 // 0 Agentes, 1 Pessoas, 2 Wiki
     @State private var creating = false
     @State private var importing = false
@@ -289,7 +290,7 @@ struct TeamScreen: View {
         .background(Theme.bg)
         .navigationTitle("Time")
         .toolbar(.hidden, for: .navigationBar)
-        .sheet(isPresented: $creating) { AgentEditor(existing: nil) { if let id = $0 { store.go(.agent(id)) } } }
+        .sheet(isPresented: $creating) { AgentEditor(existing: nil) { if let id = $0 { store.go(.agent(id), in: tab) } } }
         .sheet(isPresented: $importing) { AgentImport(store: store) }
         .sheet(isPresented: $meeting) { FirstAgentFlow(done: { meeting = false }).environment(store) }
     }
@@ -750,11 +751,15 @@ struct RoutinesScreen: View {
     var body: some View {
         List {
             if let off = store.agentsOff { PausedNow(off: off).listRowBackground(Color.clear).listRowSeparator(.hidden) }
+            FormRows(kind: .routine, resume: { adding = true }) { id in
+                if let r = store.routines.first(where: { $0.id == id }), store.opens(r) { editing = r }
+            }
             ForEach(store.routines.sorted { $0.name < $1.name }) { r in
                 VStack(alignment: .leading, spacing: 8) {
                     HStack {
                         AgentFace(agent: store.agent(r.agentId), size: 28, alone: true)
                         VStack(alignment: .leading, spacing: 0) {
+                            if store.forms.pending(.routine, r.id) { Text("Continuar rascunho").font(.caption).foregroundStyle(Theme.tint) }
                             Text(r.name).font(.headline)
                             if store.isShared { Text(r.isTeams ? "do canal" : r.owner == nil || r.owner == store.you ? "sua" : "de \(store.name(ofPerson: r.owner))").font(.caption2).foregroundStyle(Theme.text3) }
                         }

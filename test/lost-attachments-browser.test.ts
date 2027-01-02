@@ -30,17 +30,15 @@ const FILES = ["budget.csv", "contract.pdf"].map((name) => ({
   mimeType: "application/octet-stream",
   name,
 }));
-const ONE =
-  "The page reloaded and your attachment wasn't kept. Attach it again to send it.";
-const TWO =
-  "The page reloaded and your 2 attachments weren't kept. Attach them again to send them.";
+const ONE = "Your attachment wasn't kept. Attach it again to send it.";
+const TWO = "Your 2 attachments weren't kept. Attach them again to send them.";
 
 // What the field calls each choice for one message, and what it says once a reload took it.
 const FILES_HERE = "Files of this conversation";
 const DOCUMENTS = "Read text from my personal documents for this request only";
 const SEARCH = "Search the web";
 const unticked = (option: string): string =>
-  `The page reloaded and what you had ticked for this message wasn't kept: “${option}”. It only counts if you tick it again.`;
+  `What you had ticked for this message wasn't kept: “${option}”. It only counts if you tick it again.`;
 
 const CHANNEL = ".conversation";
 const THREAD = ".side-panel--thread";

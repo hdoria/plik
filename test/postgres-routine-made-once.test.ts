@@ -22,8 +22,11 @@ import {
   expect,
   it,
   test,
+  vi,
 } from "vitest";
 
+import { beginFormSave } from "../src/core/postgres/form-save-window";
+import { RECEIPT_RETENTION_MS } from "../src/core/postgres/message-receipts";
 import {
   cleanRoutine,
   datePassed,
@@ -203,7 +206,11 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       if (alpha === undefined) {
         throw new Error("An installation is needed");
       }
-      sql = new Pool(connection(alpha, "admin"));
+      sql = new Pool({
+        ...connection(alpha, "admin"),
+        connectionTimeoutMillis: 5000,
+        statement_timeout: 10_000,
+      });
       sql.on("error", () => {});
       await sql.query(
         "INSERT INTO people (id, name, role, created_at) VALUES ($1, $2, 'admin', 1)",
@@ -279,6 +286,74 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       }
       discardRevocations(defaultRevocations(root));
     }, 120_000);
+
+    it("issues separate creation IDs to active people and validates the request", async () => {
+      const first = await mine.call<string>("beginFormSave");
+      const second = await mine.call<string>("beginFormSave");
+      expect(first).toMatch(/^form1:/u);
+      expect(second).not.toBe(first);
+      await expect(mine.call("beginFormSave", [])).rejects.toThrow(
+        L("shared.rpcShapes.invalidRequestField", { field: "params" })
+      );
+      const store = new PostgresRoutines(pool);
+      await expect(store.beginFormSave("absent-person")).rejects.toThrow(
+        L("core.people.thatPersonIsNoLongerHere")
+      );
+      const closed = new Pool();
+      await closed.end();
+      await expect(
+        new PostgresRoutines(closed).beginFormSave(owner.id)
+      ).rejects.toThrow(/pool/u);
+    });
+
+    it("checks the deadline at reservation even when the request arrived earlier", async () => {
+      const start = Date.now() - RECEIPT_RETENTION_MS;
+      const id = beginFormSave(start);
+      const store = new PostgresRoutines(pool);
+      await expect(
+        store.make(owner.id, id, digest, start + 1)
+      ).rejects.toMatchObject({
+        code: "form-expired",
+      });
+      await expect(listed()).resolves.toStrictEqual([]);
+    });
+
+    it("refuses to recreate a routine if its receipt expires while the retry waits", async () => {
+      const id = await mine.call<string>("beginFormSave");
+      const first = await create(mine, id);
+      await expect(create(mine, id)).resolves.toStrictEqual(first);
+      await expect(madeBy(theirs, id)).resolves.toBeNull();
+      const holder = await sql.connect();
+      const store = new PostgresRoutines(pool);
+      const time = vi.spyOn(Date, "now");
+      try {
+        await holder.query("BEGIN");
+        await holder.query("DELETE FROM made_receipts WHERE client_id = $1", [
+          id,
+        ]);
+        const retry = refusal(store.make(owner.id, id, digest));
+        await waitFor("the retry to wait for cleanup", async () => {
+          const { rows } = await sql.query<{ n: number }>(
+            "SELECT count(*)::int AS n FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'"
+          );
+          return rows[0]?.n === 1;
+        });
+        time.mockReturnValue(Date.now() + RECEIPT_RETENTION_MS);
+        await holder.query("COMMIT");
+        await expect(retry).resolves.toMatchObject({ code: "form-expired" });
+      } finally {
+        time.mockRestore();
+        await holder.query("ROLLBACK");
+        holder.release();
+      }
+      const reservations = await sql.query(
+        "SELECT 1 FROM made_receipts WHERE client_id = $1",
+        [id]
+      );
+      expect(reservations.rows).toHaveLength(0);
+      await expect(madeBy(mine, id)).resolves.toBeNull();
+      await expect(listed()).resolves.toStrictEqual([first]);
+    });
 
     it("is the one someone else changed meanwhile, as it is now", async () => {
       const made = await create(mine, "one");
